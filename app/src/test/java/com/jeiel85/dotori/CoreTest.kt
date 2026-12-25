@@ -56,9 +56,43 @@ class CoreTest {
             val on = Run(seed); assertEquals(BUMP, on.until(BUMP)); assertEquals(LIVES - 1, on.lives); assertEquals(SAFE, on.safe, 0f); assertTrue(on.far + WIDE > b.x && on.far < b.end)
             // A whole jump too early: it comes down in front of the thing and runs into it.
             val early = Run(seed); early.upTo(early.speed * AIR + 1.5f); early.jump(); assertEquals(LANDED, early.until(LANDED or BUMP)); assertTrue(early.far + WIDE < b.x); assertEquals(BUMP, early.until(BUMP))
-            // What looks like a near miss is one: the edges are taken a little smaller than they look.
-            assertTrue(SPARE > 0f && SPARE < .2f)
         }
+    }
+
+    @Test fun `what looks like a near miss is one - a thing is taken a little smaller than it is, on every side`() {
+        // Jumps begun at every place before the first log, a tick apart: it is a bump exactly when the squirrel and the log, each made smaller by the spare, are in each other;
+        // and at some of those places they touch as they are (a corner of the one in the other) without a bump.
+        val seed = (1..200).first { Run(it).blocks[0].kind == LOG }; var near = 0; var bumped = 0; var clear = 0
+        // (Up to the last place from which a jump still begins outside the log.)
+        for (wait in 60..230) {
+            val r = Run(seed); val b = r.blocks[0]; repeat(wait) { r.tick() }; assertEquals(LIVES, r.lives); assertTrue(r.jump()); var raw = false; var bump = false
+            while (r.far < b.end + 1f) {
+                val d = r.tick(); val small = b.x + SPARE < r.far + WIDE - SPARE && b.end - SPARE > r.far + SPARE && r.y < b.top - SPARE
+                if (b.x < r.far + WIDE && b.end > r.far && r.y < b.top) raw = true
+                if (!bump) assertEquals("jump after $wait ticks, at ${r.far}", small, d and BUMP != 0)
+                if (d and BUMP != 0) bump = true
+            }
+            if (bump) bumped++ else if (raw) near++ else clear++
+        }
+        assertTrue("$near near misses, $bumped bumps, $clear clear", near >= 3 && bumped >= 20 && clear >= 20)
+    }
+
+    @Test fun `a thing come to while nothing hurts does not hurt either, until it is past`() {
+        // Left to itself the squirrel bumps, and while nothing hurts it runs on into the next thing: that one never takes a heart, however long it takes to pass. The one after it does.
+        var let = 0
+        for (seed in 1..60) {
+            val r = Run(seed); val spared = HashSet<Block>(); var n = 0
+            while (!r.over && n++ < 60 * TICKS) {
+                val safe = r.safe; val lives = r.lives; val d = r.tick()
+                val b = r.blocks.firstOrNull { it.x + SPARE < r.far + WIDE - SPARE && it.end - SPARE > r.far + SPARE && r.y < it.top - SPARE }
+                if (b != null && safe > 0f && d and BUMP == 0) spared += b
+                if (d and BUMP != 0) { assertNotNull(b); assertFalse("seed $seed: hurt in the middle of a thing it was let into", b in spared); assertEquals(lives - 1, r.lives) }
+                // (Still in a thing it was let into when the while is over: this is the case.)
+                if (b != null && b in spared && safe == 0f && d and BUMP == 0) let++
+            }
+            assertTrue("seed $seed", r.over)
+        }
+        assertTrue("it happened $let ticks long", let > 0)
     }
 
     @Test fun `after a bump nothing hurts for a while, and the third bump ends the run`() {
@@ -78,8 +112,12 @@ class CoreTest {
         assertEquals(8f, r.gotX, 0f); assertEquals(.6f, r.gotY, 0f)
         var d = 0; while (r.far < 15f) d = d or r.tick(); assertEquals(0, d and NUT); assertEquals(1, r.nuts)
         while (r.far + WIDE < 18.2f) r.tick(); r.jump(); d = 0; while (r.far < 22f) d = d or r.tick(); assertEquals(0, d and NUT); assertEquals(1, r.nuts)
-        // The player who jumps over the middle of things picks up most of the acorns laid over them.
-        val p = Run(4); p.play(60); assertTrue("${p.nuts} acorns in a minute", p.nuts >= 20)
+        // The player who jumps over the middle of things picks up every acorn of the arches laid over them, slow and fast: none is left behind its back.
+        for (seed in 1..10) {
+            val p = Run(seed); var arches = 0; val seen = HashSet<Nut>()
+            repeat(150 * TICKS) { p.step(); for (n in p.acorns) if (n.y > 3f && n.y < TOP + HIGH) { if (seen.add(n)) arches++; assertFalse("seed $seed: an acorn of an arch at ${n.x}, ${n.y} was passed at ${p.speed}", n.x < p.far - REACH - .05f) } }
+            assertTrue("seed $seed: $arches acorns in arches, ${p.nuts} picked up", arches >= 60 && p.nuts >= arches - 9)
+        }
     }
 
     @Test fun `a player who jumps over the middle of each thing runs three minutes without a bump, whatever the way`() {

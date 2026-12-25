@@ -84,6 +84,10 @@ def find(words, xml=None, starts=False):
     b = next((b for w, b in nodes(xml or screen()) if (w.startswith(words) if starts else w == words)), None)
     return middle(b) if b else None
 def named(words, xml=None, starts=False): return find(words, xml, starts) is not None
+def beside(words, xml=None):
+    """The place one button's width to the left of a button: where the button that holds the run is while running (left of "놀이 방법"). Looked for while there is time: later there is none."""
+    b = next((b for w, b in nodes(xml or screen()) if w == words), None)
+    return ((b[0] + b[2]) / 2 - (b[2] - b[0]), (b[1] + b[3]) / 2) if b else None
 def trail(xml=None):
     """The trail as the screen tells it: the hearts, the acorns, the metres (as they were when something was last counted), what is up, and whether it waits for the first touch. None while it cannot be read."""
     xml = xml or screen(); g = {"xml": xml, "lives": None, "nuts": None, "metres": None, "panel": None, "waits": False}
@@ -122,13 +126,13 @@ adb("install", "-r", DEBUG); log = Log(); WIDE, HIGH = (int(v) for v in re.searc
 g = start(fresh=True); shot("1-start"); log.take()
 check(g["lives"] == LIVES and g["nuts"] == 0 and g["metres"] == 0 and g["panel"] is None and g["waits"] and any(FIRST in w for w in says(g["xml"])), "the squirrel waits, and the first time it is said how to jump")
 check(saved() is None and not named("잠깐 멈춤", g["xml"]), "nothing is written down yet, and there is nothing to hold")
-tap(find("놀이 방법", g["xml"])); check(lambda: (trail() or {}).get("panel") == "rules", "the rules open"); shot("2-rules"); sh("input keyevent 4"); check(lambda: (lambda s: s is not None and s["panel"] is None and s["waits"])(trail()), "back closes them, and the squirrel still waits")
+PAUSE = beside("놀이 방법", g["xml"]); tap(find("놀이 방법", g["xml"])); check(lambda: (trail() or {}).get("panel") == "rules", "the rules open"); shot("2-rules"); sh("input keyevent 4"); check(lambda: (lambda s: s is not None and s["panel"] is None and s["waits"])(trail()), "back closes them, and the squirrel still waits")
 tap(find("소리 끄기")); check(lambda: named("소리 켜기"), "the sound can be turned off"); g = start(); check(named("소리 켜기", g["xml"]), "and stays off"); tap(find("소리 켜기")); check(lambda: named("소리 끄기"), "and on again")
 
 # The first touch sets it off, and is no jump. Left to itself it runs into three things.
 t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "the first touch sets it off")
-# (Where the button that holds the run is: it is there only while running, and later there is no time to look for it.)
-PAUSE = find("잠깐 멈춤"); check(PAUSE is not None or bool(log.said("over", t0)), "and now the run can be held")
+# (The button that holds the run is there only while running. If the screen is read in time, it is where it was reckoned to be.)
+p = find("잠깐 멈춤"); check(bool(log.said("over", t0)) if p is None else abs(p[0] - PAUSE[0]) < 12 and abs(p[1] - PAUSE[1]) < 12, f"and now the run can be held: its button is at {p}, reckoned {PAUSE}")
 S, M, N = run_out(t0, "the first run"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail(); shot("3-over")
 check(g["lives"] == 0 and g["nuts"] == N and g["metres"] == M and named(f"{S}점", g["xml"]) and named(f"달린 거리 {M}m · 도토리 {N}개", g["xml"]) and named(f"최고 {S}점", g["xml"]) and not named("새 기록", g["xml"]), "the panel says how it went; a first run beats nothing")
 check(lambda: saved() == f"1;{S};{M};{N};1", f"written down: {saved()}")
@@ -152,7 +156,6 @@ for go in range(4):
 check(twice, f"two touches are a jump and one more in the air: the jumps of the last try were {heard}")
 
 # Held and gone on with.
-check(PAUSE is not None, "the button that holds the run was found in the first run")
 g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to hold")
 tap(PAUSE, 0); check(log.wait("held", 4, t0) == ["held"], "held by its button"); check(lambda: (trail() or {}).get("panel") == "held", "and says so"); shot("4-held")
 tap(find("놀이 방법")); check(lambda: (trail() or {}).get("panel") == "rules", "the rules over a held run"); sh("input keyevent 4"); check(lambda: (trail() or {}).get("panel") == "held", "and back to the held run"); log.take(.5)

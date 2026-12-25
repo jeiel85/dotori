@@ -63,6 +63,8 @@ class Run(seed: Int) {
     var nuts = 0; private set
     /** How much longer a jump that was asked for in the air is remembered. */
     private var wish = 0f
+    /** The thing it is passing without being hurt: the one it bumped into, or one it came to while nothing hurt it. */
+    private var through: Block? = null
     val over get() = lives == 0
     val grounded get() = y == 0f && vy <= 0f
     val speed get() = min(FAST, SLOW + QUICKER * time)
@@ -122,9 +124,12 @@ class Run(seed: Int) {
         // Acorns touched are picked up.
         val each = acorns.iterator()
         while (each.hasNext()) { val n = each.next(); if (n.x > far - REACH && n.x < far + WIDE + REACH && n.y > y - REACH && n.y < y + HIGH + REACH) { each.remove(); nuts++; gotX = n.x; gotY = n.y; did = did or NUT } }
-        // Something run into: a life less, and for a while nothing hurts.
-        if (safe == 0f) for (b in blocks) if (b.x + SPARE < far + WIDE - SPARE && b.end - SPARE > far + SPARE && y < b.top - SPARE) {
-            lives--; safe = SAFE; did = did or BUMP; if (over) did = did or OVER
+        // Something run into: a life less, and for a while nothing hurts. A thing it came to in that while does not hurt either, until it is past it:
+        // the squirrel is not hurt in the middle of something it was let into.
+        through?.let { if (it.end - SPARE <= far + SPARE) through = null }
+        for (b in blocks) if (b.x + SPARE < far + WIDE - SPARE && b.end - SPARE > far + SPARE && y < b.top - SPARE) {
+            if (safe > 0f) through = b
+            else if (b !== through) { lives--; safe = SAFE; through = b; did = did or BUMP; if (over) did = did or OVER }
             break
         }
         lay()

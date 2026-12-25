@@ -123,6 +123,8 @@ fun Trail(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, sav
     // (The run is not something Compose watches: whatever changes what is shown as words counts `beat` up, and it is read here, after it.)
     val g = beat.let { game }
     val over = g.over; val running = started && !over
+    // (What is said of the run is taken out here, as numbers: a description that only held the run itself would be taken for unchanged, and what is read out would stay as it was.)
+    val lives = g.lives; val nuts = g.nuts; val metres = g.metres
     val still = sheet != "" || !awake || frozen || held || !started || (over && shown)
 
     /** Held: nothing moves until the player says to go on. */
@@ -175,7 +177,7 @@ fun Trail(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, sav
         val top = with(density) { WindowInsets.safeDrawing.getTop(this) + 60.dp.toPx() }; val foot = with(density) { WindowInsets.safeDrawing.getBottom(this).toFloat() }
         Canvas(
             Modifier.fillMaxSize()
-                .semantics { contentDescription = "숲길. 달린 거리 ${g.metres}미터" }
+                .semantics { contentDescription = "숲길. 달린 거리 ${metres}미터" }
                 .pointerInput(Unit) {
                     // (Every finger that comes down counts, also while another still rests on the screen: thumbs take turns.)
                     awaitPointerEventScope { while (true) { val e = awaitPointerEvent(); for (c in e.changes) if (c.changedToDown()) { tap(); c.consume() } } }
@@ -184,12 +186,12 @@ fun Trail(best: Best, sound: Sounds, soundOn: Boolean, setSound: () -> Unit, sav
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x66FFFFFF)).padding(horizontal = 8.dp, vertical = 6.dp).clearAndSetSemantics { contentDescription = "남은 하트 ${g.lives}개" }) {
-                    for (i in 0 until LIVES) Icon(if (i < g.lives) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null, Modifier.size(20.dp), tint = if (i < g.lives) RED else INK.copy(alpha = .4f))
+                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x66FFFFFF)).padding(horizontal = 8.dp, vertical = 6.dp).clearAndSetSemantics { contentDescription = "남은 하트 ${lives}개" }) {
+                    for (i in 0 until LIVES) Icon(if (i < lives) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null, Modifier.size(20.dp), tint = if (i < lives) RED else INK.copy(alpha = .4f))
                 }
-                Row(Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x66FFFFFF)).padding(horizontal = 8.dp, vertical = 4.dp).clearAndSetSemantics { contentDescription = "도토리 ${g.nuts}개" }, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x66FFFFFF)).padding(horizontal = 8.dp, vertical = 4.dp).clearAndSetSemantics { contentDescription = "도토리 ${nuts}개" }, verticalAlignment = Alignment.CenterVertically) {
                     Image(art.acorn, null, Modifier.size(24.dp))
-                    Text("${g.nuts}", Modifier.padding(start = 4.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = INK, maxLines = 1, softWrap = false)
+                    Text("$nuts", Modifier.padding(start = 4.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = INK, maxLines = 1, softWrap = false)
                 }
                 Spacer(Modifier.weight(1f))
                 if (running && !held) Round(Icons.Outlined.Pause, "잠깐 멈춤") { hold() }
