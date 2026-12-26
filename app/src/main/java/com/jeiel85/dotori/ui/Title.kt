@@ -49,7 +49,7 @@ private const val FOOT = 164f / 640
 private val BAND = 66.dp
 
 /** One board of the menu: what is written on it, and what a touch does. */
-private class Way(val text: String, val first: Boolean, val go: () -> Unit)
+internal class Way(val text: String, val first: Boolean, val go: () -> Unit)
 
 /**
  * The title: a signpost planted on the trail (which is drawn under this), with the game's name on its top board and a board for each thing of the menu. It drops into the ground from above.
@@ -106,7 +106,7 @@ fun Title(best: Record, walk: Walk, post: Post, shown: Boolean, sound: Sounds, a
 
 /** A signpost `room` high and `w` wide, standing on the bottom of its room: the board with the name (if `name`), the boards of the menu, and as much of the foot as is left. */
 @Composable
-private fun Sign(w: Dp, room: Dp, modifier: Modifier, name: Boolean, menu: List<Way>, live: Boolean) = Column(modifier.size(w, room), verticalArrangement = Arrangement.Bottom) {
+internal fun Sign(w: Dp, room: Dp, modifier: Modifier, name: Boolean, menu: List<Way>, live: Boolean) = Column(modifier.size(w, room), verticalArrangement = Arrangement.Bottom) {
     if (name) Box(Modifier.size(w, w * NAME)) {
         Image(ImageBitmap.imageResource(R.drawable.sign_name), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         Box(Modifier.fillMaxSize().padding(top = w * NAME * .3f), contentAlignment = Alignment.Center) { Name(w * .125f) }
