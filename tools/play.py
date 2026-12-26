@@ -183,8 +183,8 @@ if PART in ("", "play"):
         t = time.time(); tap(ground()); check(log.wait("start", 4, t) == ["start"], f"{what}: set off"); b = log.wait("bump", 12, t); check(b == ["bump", "2"], f"{what}: and runs into the first thing: {b}")
     W0, H0 = WIDE, HIGH
     sh("wm size 720x1280; wm density 320"); time.sleep(2); whole("a small phone", 720, 1280)
-    sh("wm size reset; wm density reset; settings put system accelerometer_rotation 0; settings put system user_rotation 1"); time.sleep(3); whole("on its side", H0, W0)
-    sh("settings put system user_rotation 0"); time.sleep(3); sh("settings put system font_scale 1.3"); time.sleep(2); whole("large letters", W0, H0)
+    sh("wm size reset; wm density reset"); time.sleep(2); shell.turn(1); time.sleep(2); whole("on its side", H0, W0)
+    shell.turn(0); time.sleep(2); sh("settings put system font_scale 1.3"); time.sleep(2); whole("large letters", W0, H0)
     sh("settings put system font_scale 1.0"); time.sleep(1); WIDE, HIGH = W0, H0
     # (Only this app's crashes: another app of the emulator may well have crashed meanwhile.)
     crashes = adb("logcat", "-b", "crash", "-d"); bad = [l for l in crashes.splitlines() if "com.jeiel85.dotori" in l]
