@@ -111,6 +111,19 @@ class Run(seed: Int) {
         wish = BUFFER; return false
     }
 
+    /** After the end: what is left of a jump, down to the ground. Nothing else moves. */
+    fun settle(seconds: Float) { if (!over || y == 0f) return; vy -= G * seconds; y += vy * seconds; if (y <= 0f) { y = 0f; vy = 0f } }
+
+    /**
+     * What a careful runner would do now: a jump so that its highest point is over the middle of the next thing, and once more at the top for an acorn high up.
+     * Says whether it jumped. (The page that shows how to play runs by it.)
+     */
+    fun steer(): Boolean {
+        val b = blocks.first { it.end > far }
+        if (grounded) return b.middle - (far + WIDE / 2) <= speed * AIR / 2 && jump()
+        return jumps == 1 && vy <= 0f && acorns.any { it.y > TOP + HIGH + REACH && it.x > far - 1f && it.x < far + WIDE + 1f } && jump()
+    }
+
     /** A tick. Says what happened, added up. */
     fun tick(): Int {
         if (over) return 0
@@ -148,6 +161,9 @@ class Best(saved: String = "") {
         val p = saved.split(";").map { it.toIntOrNull() }
         if (p.size == 5 && p[0] == 1 && p.all { it != null && it >= 0 } && p[1]!! <= 9_999_999 && p[2]!! <= p[1]!! && p[3]!! * 10 <= p[1]!! && (p[4]!! > 0 || p[1] == 0)) { most = p[1]!!; farthest = p[2]!!; nuts = p[3]!!; runs = p[4]!! }
     }
+
+    /** Forgets everything. */
+    fun wipe() { most = 0; farthest = 0; nuts = 0; runs = 0 }
 
     /** Writes a run down. Says whether it beat the best score that was there. */
     fun note(score: Int, metres: Int, acorns: Int): Boolean { val beat = runs > 0 && score > most; runs++; most = max(most, score); farthest = max(farthest, metres); nuts = max(nuts, acorns); return beat }

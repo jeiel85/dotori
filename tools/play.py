@@ -1,19 +1,23 @@
 """Runs the squirrel by touch on a 1080x2400 phone emulator and keeps screenshots.
 
-python tools/play.py <debug apk> <re-signed release apk> <output folder>
+python tools/play.py <debug apk> <re-signed release apk> <output folder> [play | shell]
+Two parts that do not need each other (CI runs them side by side): "play" is the trail itself; "shell" is what is around it (see tools/shell.py): the title and its pages, the pause, the ads, the release build. Without a part named, both.
 The trail is a picture. What happens on it is read from what the debug build writes to the log (tag "dotori": "start", "jump 1" or "jump 2", "land", "nut 3" (acorns so far),
-"bump 2" (hearts left), "over 230 180 5" (score, metres, acorns), "held", "resumed", "again").
+"bump 2" (hearts left), "over 230 180 5" (score, metres, acorns), "held", "resumed", "go" (counted after a pause), "again" (a new run, which sets off by itself), "leave").
+This part opens the trail at once, on a way that is known, without ads (--ei seed N --ez ads false): there the squirrel waits for a first touch.
 A script cannot time jumps over things (a touch sent through adb comes some tenths of a second late, and not always as late), so it does not try to run well:
 it lets the squirrel run into things and looks at what is counted, jumps where nothing depends on when, and holds the run and goes on.
 """
 import queue, re, subprocess, sys, threading, time
 from pathlib import Path
 
-DEBUG, RELEASE, OUT = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+sys.path.insert(0, str(Path(__file__).parent)); import shell
+
+DEBUG, RELEASE, OUT = sys.argv[1], sys.argv[2], Path(sys.argv[3]); PART = sys.argv[4] if len(sys.argv) > 4 else ""
 PKG = "com.jeiel85.dotori.debug"
 OUT.mkdir(parents=True, exist_ok=True)
-HAPPENED = ("start", "jump", "land", "nut", "bump", "over", "held", "resumed", "again")
-HINT, FIRST, RULES = "화면을 누르면 달리기 시작해요", "달리는 동안 누르면 뛰고", "다람쥐가 숲길을 달려요"
+HAPPENED = ("start", "jump", "land", "nut", "bump", "over", "held", "resumed", "go", "again")
+HINT, FIRST, RULES = "화면을 누르면 달리기 시작해요", "화면을 누르면 뛰어요", "다람쥐가 숲길을 달려요"
 LIVES = 3
 
 def adb(*a, raw=False, wait=240):
@@ -84,11 +88,6 @@ def find(words, xml=None, starts=False):
     b = next((b for w, b in nodes(xml or screen()) if (w.startswith(words) if starts else w == words)), None)
     return middle(b) if b else None
 def named(words, xml=None, starts=False): return find(words, xml, starts) is not None
-def beside(xml=None):
-    """Where the button that holds the run is while running: left of "놀이 방법", as far as that is from the sound button to its right (the buttons stand in a row, and what the screen names is the small picture in each).
-    Looked for while there is time: later there is none."""
-    xml = xml or screen(); a = find("놀이 방법", xml); b = find("소리 끄기", xml) or find("소리 켜기", xml)
-    return (a[0] - (b[0] - a[0]), a[1]) if a and b else None
 def trail(xml=None):
     """The trail as the screen tells it: the hearts, the acorns, the metres (as they were when something was last counted), what is up, and whether it waits for the first touch. None while it cannot be read."""
     xml = xml or screen(); g = {"xml": xml, "lives": None, "nuts": None, "metres": None, "panel": None, "waits": False}
@@ -96,7 +95,7 @@ def trail(xml=None):
         if x := re.fullmatch(r"남은 하트 (\d)개", w): g["lives"] = int(x[1])
         elif x := re.fullmatch(r"도토리 (\d+)개", w): g["nuts"] = int(x[1])
         elif x := re.fullmatch(r"숲길\. 달린 거리 (\d+)미터", w): g["metres"] = int(x[1])
-        elif w == "이어 달리기": g["panel"] = "held"
+        elif w == "계속하기": g["panel"] = "held"
         elif w == "다시 달리기": g["panel"] = "over"
         elif w.startswith(RULES): g["panel"] = "rules"
         elif w.startswith(HINT): g["waits"] = True
@@ -108,11 +107,14 @@ def start(fresh=False, seed=3):
     """Opens the game on a way, `fresh` with nothing written down at all (the debug build only). Gives the trail as it came up."""
     sh("input keyevent 3"); time.sleep(.6); sh(f"am force-stop {PKG}")
     if fresh: subprocess.run(["adb", "shell", f"run-as {PKG} sh -c 'rm -f shared_prefs/play.xml'"], check=True)
-    sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity --ei seed {seed}"); began = time.time(); g = trail()
+    sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity --ei seed {seed} --ez ads false"); began = time.time(); g = trail()
     while not g:
         if time.time() - began > 40: check(False, "the trail came up")
         time.sleep(1); g = trail()
     return g
+def goes_on(what):
+    """계속하기 is touched: three numbers are counted, and only then does it run on."""
+    t = time.time(); tap(find("계속하기")); check(log.wait("resumed", 4, t) == ["resumed"], f"{what}: 계속하기"); check(log.wait("go", 6, t) == ["go"], f"{what}: counted, it runs on")
 def ground(): return (WIDE // 2, int(HIGH * .88))
 def run_out(t0, what):
     """Left to itself the squirrel runs into three things. Gives what the end said: score, metres, acorns."""
@@ -123,76 +125,79 @@ def run_out(t0, what):
     check(not [w for w in said if w[0] in ("jump", "land")], f"{what}: and it never jumped")
     return s, m, n
 
-adb("install", "-r", DEBUG); log = Log(); WIDE, HIGH = (int(v) for v in re.search(r"(\d+)x(\d+)", sh("wm size")).groups())
-g = start(fresh=True); shot("1-start"); log.take()
-check(g["lives"] == LIVES and g["nuts"] == 0 and g["metres"] == 0 and g["panel"] is None and g["waits"] and any(FIRST in w for w in says(g["xml"])), "the squirrel waits, and the first time it is said how to jump")
-check(saved() is None and not named("잠깐 멈춤", g["xml"]), "nothing is written down yet, and there is nothing to hold")
-PAUSE = beside(g["xml"]); check(PAUSE is not None, "the buttons at the top are there"); tap(find("놀이 방법", g["xml"])); check(lambda: (trail() or {}).get("panel") == "rules", "the rules open"); shot("2-rules"); sh("input keyevent 4"); check(lambda: (lambda s: s is not None and s["panel"] is None and s["waits"])(trail()), "back closes them, and the squirrel still waits")
-tap(find("소리 끄기")); check(lambda: named("소리 켜기"), "the sound can be turned off"); g = start(); check(named("소리 켜기", g["xml"]), "and stays off"); tap(find("소리 켜기")); check(lambda: named("소리 끄기"), "and on again")
+if PART in ("", "play"):
+    adb("install", "-r", DEBUG); log = Log(); WIDE, HIGH = (int(v) for v in re.search(r"(\d+)x(\d+)", sh("wm size")).groups())
+    g = start(fresh=True); shot("1-start"); log.take()
+    check(g["lives"] == LIVES and g["nuts"] == 0 and g["metres"] == 0 and g["panel"] is None and g["waits"] and any(FIRST in w for w in says(g["xml"])), "the squirrel waits, and the first time it is said how to jump")
+    check(saved() is None, "nothing is written down yet"); PAUSE = find("잠깐 멈춤", g["xml"]); check(PAUSE is not None, "the button that stops the run is there")
 
-# The first touch sets it off, and is no jump. Left to itself it runs into three things.
-t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "the first touch sets it off")
-# (The button that holds the run is there only while running. If the screen is read in time, it is where it was reckoned to be.)
-p = find("잠깐 멈춤"); check(bool(log.said("over", t0)) if p is None else abs(p[0] - PAUSE[0]) < 12 and abs(p[1] - PAUSE[1]) < 12, f"and now the run can be held: its button is at {p}, reckoned {PAUSE}")
-S, M, N = run_out(t0, "the first run"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail(); shot("3-over")
-check(g["lives"] == 0 and g["nuts"] == N and g["metres"] == M and named(f"{S}점", g["xml"]) and named(f"달린 거리 {M}m · 도토리 {N}개", g["xml"]) and named(f"최고 {S}점", g["xml"]) and not named("새 기록", g["xml"]), "the panel says how it went; a first run beats nothing")
-check(lambda: saved() == f"1;{S};{M};{N};1", f"written down: {saved()}")
-t = time.time(); tap((WIDE // 2, int(HIGH * .93))); time.sleep(.6); check(not log.since(t), "a touch beside the end panel does nothing")
-t = time.time(); tap(find("다시 달리기", g["xml"])); check(log.wait("again", 4, t) == ["again"], "again")
-check(lambda: (lambda s: s is not None and s["lives"] == LIVES and s["nuts"] == 0 and s["metres"] == 0 and s["panel"] is None and s["waits"])(trail()), "a new run waits"); check(not any(FIRST in w for w in says()), "and how to jump is not said a second time")
+    # The first touch sets it off, and is no jump. Left to itself it runs into three things.
+    t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "the first touch sets it off")
+    S, M, N = run_out(t0, "the first run"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail(); shot("3-over")
+    check(g["lives"] == 0 and g["nuts"] == N and g["metres"] == M and named(f"{S}점", g["xml"]) and named(f"달린 거리 {M}m · 도토리 {N}개", g["xml"]) and named(f"최고 {S}점", g["xml"]) and not named("새 기록", g["xml"]), "the panel says how it went; a first run beats nothing")
+    check(lambda: saved() == f"1;{S};{M};{N};1", f"written down: {saved()}")
+    t = time.time(); tap((WIDE // 2, int(HIGH * .93))); time.sleep(.6); check(not log.since(t), "a touch beside the end panel does nothing")
+    t = time.time(); tap(find("다시 달리기", g["xml"])); check(log.wait("again", 4, t) == ["again"], "again")
+    check(lambda: (lambda s: s is not None and s["panel"] is None and not s["waits"])(trail()), "a new run is under way at once"); check(not any(FIRST in w for w in says()), "and how to jump is not said a second time")
+    over = log.wait("over", 60, t); check(over is not None, "it runs to its end too")
 
-# Jumps. A touch while running is a jump, and it comes down again.
-t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "set off again")
-t = time.time(); tap(ground(), 0); j = log.wait("jump", 4, t); check(j == ["jump", "1"], f"a touch is a jump: {j}"); check(log.wait("land", 4, t) is not None, "and it comes down")
-# Two touches a third of a second apart are a jump and one more in the air. (Tried a few times, each in a run begun anew so that it is not over meanwhile:
-# the touches do not always come as far apart as they were sent, and a second one that comes after the landing is another first jump.)
-twice = False; heard = []
-for go in range(4):
-    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "set off for two jumps")
-    for n in range(2):
-        x, y = ground(); sh(f"input tap {x} {y} & sleep 0.35; input tap {x} {y}; wait"); time.sleep(1.5)
-        heard = [w[1] for w in log.said("jump", t0)]; twice = any(a == "1" and b == "2" for a, b in zip(heard, heard[1:]))
+    # Jumps. A touch while running is a jump, and it comes down again.
+    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "set off to jump")
+    t = time.time(); tap(ground(), 0); j = log.wait("jump", 4, t); check(j == ["jump", "1"], f"a touch is a jump: {j}"); check(log.wait("land", 4, t) is not None, "and it comes down")
+    # Two touches a third of a second apart are a jump and one more in the air. (Tried a few times, each in a run begun anew so that it is not over meanwhile:
+    # the touches do not always come as far apart as they were sent, and a second one that comes after the landing is another first jump.)
+    twice = False; heard = []
+    for go in range(4):
+        g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "set off for two jumps")
+        for n in range(2):
+            x, y = ground(); sh(f"input tap {x} {y} & sleep 0.35; input tap {x} {y}; wait"); time.sleep(1.5)
+            heard = [w[1] for w in log.said("jump", t0)]; twice = any(a == "1" and b == "2" for a, b in zip(heard, heard[1:]))
+            if twice: break
         if twice: break
-    if twice: break
-check(twice, f"two touches are a jump and one more in the air: the jumps of the last try were {heard}")
+    check(twice, f"two touches are a jump and one more in the air: the jumps of the last try were {heard}")
 
-# Held and gone on with.
-g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to hold")
-tap(PAUSE, 0); check(log.wait("held", 4, t0) == ["held"], "held by its button"); check(lambda: (trail() or {}).get("panel") == "held", "and says so"); shot("4-held")
-tap(find("놀이 방법")); check(lambda: (trail() or {}).get("panel") == "rules", "the rules over a held run"); sh("input keyevent 4"); check(lambda: (trail() or {}).get("panel") == "held", "and back to the held run"); log.take(.5)
-t = time.time(); tap(ground()); time.sleep(4); check(not log.since(t), "held, nothing happens, and a touch beside the panel is no jump")
-t = time.time(); tap(find("이어 달리기")); check(log.wait("resumed", 4, t) == ["resumed"], "gone on with"); check(log.wait("bump", 12, t) is not None, "and it runs on (into something)")
-# Back holds it (if it is not over already).
-t = time.time(); sh("input keyevent 4"); h = log.wait("held", 4, t)
-if h is None and log.said("over", t0): print("(the run was over before back could hold it)", flush=True)
-else: check(h == ["held"], "back holds the run"); check(lambda: (trail() or {}).get("panel") == "held", "and says so")
-# Leaving the app holds it, and it is still held on coming back; gone on with, it runs to its end.
-g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to leave"); sh("input keyevent 3"); check(log.wait("held", 6, t0) == ["held"], "leaving the app holds the run")
-sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity"); check(lambda: (trail() or {}).get("panel") == "held", "and it is still held on coming back", 20)
-t = time.time(); tap(find("이어 달리기")); check(log.wait("resumed", 4, t) == ["resumed"], "gone on with")
-over = log.wait("over", 60, t0); check(over is not None, "it runs to its end"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail()
-# Every run that ended since nothing was written down said so in the log: what is written down is the best of them, and only a run that beat them all is called a new best.
-ends = [[int(v) for v in w[1:]] for w in log.said("over")]; want = f"1;{max(e[0] for e in ends)};{max(e[1] for e in ends)};{max(e[2] for e in ends)};{len(ends)}"
-check(all(e[0] == e[1] + 10 * e[2] for e in ends) and len(ends) >= 2, f"the scores add up: {ends}"); check(lambda: saved() == want, f"the best of the runs that ended is written down: {saved()} for {want}")
-check(named("새 기록", g["xml"]) == (ends[-1][0] > max(e[0] for e in ends[:-1])) and named(f"최고 {max(e[0] for e in ends)}점", g["xml"]), "a new best is said only of a run that beat the others")
+    # Held and gone on with.
+    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to hold")
+    tap(PAUSE, 0); check(log.wait("held", 4, t0) == ["held"], "held by its button"); check(lambda: (trail() or {}).get("panel") == "held", "and says so"); shot("4-held")
+    tap(find("놀이 방법")); check(lambda: (trail() or {}).get("panel") == "rules", "the rules over a held run"); sh("input keyevent 4"); check(lambda: (trail() or {}).get("panel") == "held", "and back to the held run"); log.take(.5)
+    t = time.time(); tap(ground()); time.sleep(4); check(not log.since(t), "held, nothing happens, and a touch beside the panel is no jump")
+    t = time.time(); goes_on("held by its button"); check(log.wait("bump", 12, t) is not None, "and it runs on (into something)")
+    # Back holds it (if it is not over already).
+    t = time.time(); sh("input keyevent 4"); h = log.wait("held", 4, t)
+    if h is None and log.said("over", t0): print("(the run was over before back could hold it)", flush=True)
+    else: check(h == ["held"], "back holds the run"); check(lambda: (trail() or {}).get("panel") == "held", "and says so")
+    # Leaving the app holds it, and it is still held on coming back; gone on with, it runs to its end.
+    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to leave"); sh("input keyevent 3"); check(log.wait("held", 6, t0) == ["held"], "leaving the app holds the run")
+    sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity --ez ads false"); check(lambda: (trail() or {}).get("panel") == "held", "and it is still held on coming back", 20)
+    goes_on("left and come back to")
+    over = log.wait("over", 60, t0); check(over is not None, "it runs to its end"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail()
+    # Every run that ended since nothing was written down said so in the log: what is written down is the best of them, and only a run that beat them all is called a new best.
+    ends = [[int(v) for v in w[1:]] for w in log.said("over")]; want = f"1;{max(e[0] for e in ends)};{max(e[1] for e in ends)};{max(e[2] for e in ends)};{len(ends)}"
+    check(all(e[0] == e[1] + 10 * e[2] for e in ends) and len(ends) >= 2, f"the scores add up: {ends}"); check(lambda: saved() == want, f"the best of the runs that ended is written down: {saved()} for {want}")
+    check(named("새 기록", g["xml"]) == (ends[-1][0] > max(e[0] for e in ends[:-1])) and named(f"최고 {max(e[0] for e in ends)}점", g["xml"]), "a new best is said only of a run that beat the others")
 
-# Other shapes of screen: opened anew in each, it waits, sets off at a touch and runs into something.
-def whole(what, wide, high):
-    global WIDE, HIGH
-    WIDE, HIGH = wide, high; g = start(); shot(what.replace(" ", "-")); check(g["panel"] is None and g["waits"] and g["lives"] == LIVES, f"{what}: the squirrel waits")
-    t = time.time(); tap(ground()); check(log.wait("start", 4, t) == ["start"], f"{what}: set off"); b = log.wait("bump", 12, t); check(b == ["bump", "2"], f"{what}: and runs into the first thing: {b}")
-W0, H0 = WIDE, HIGH
-sh("wm size 720x1280; wm density 320"); time.sleep(2); whole("a small phone", 720, 1280)
-sh("wm size reset; wm density reset; settings put system accelerometer_rotation 0; settings put system user_rotation 1"); time.sleep(3); whole("on its side", H0, W0)
-sh("settings put system user_rotation 0"); time.sleep(3); sh("settings put system font_scale 1.3"); time.sleep(2); whole("large letters", W0, H0)
-sh("settings put system font_scale 1.0"); time.sleep(1); WIDE, HIGH = W0, H0
+    # Other shapes of screen: opened anew in each, it waits, sets off at a touch and runs into something.
+    def whole(what, wide, high):
+        global WIDE, HIGH
+        WIDE, HIGH = wide, high; g = start(); shot(what.replace(" ", "-")); check(g["panel"] is None and g["waits"] and g["lives"] == LIVES, f"{what}: the squirrel waits")
+        t = time.time(); tap(ground()); check(log.wait("start", 4, t) == ["start"], f"{what}: set off"); b = log.wait("bump", 12, t); check(b == ["bump", "2"], f"{what}: and runs into the first thing: {b}")
+    W0, H0 = WIDE, HIGH
+    sh("wm size 720x1280; wm density 320"); time.sleep(2); whole("a small phone", 720, 1280)
+    sh("wm size reset; wm density reset; settings put system accelerometer_rotation 0; settings put system user_rotation 1"); time.sleep(3); whole("on its side", H0, W0)
+    sh("settings put system user_rotation 0"); time.sleep(3); sh("settings put system font_scale 1.3"); time.sleep(2); whole("large letters", W0, H0)
+    sh("settings put system font_scale 1.0"); time.sleep(1); WIDE, HIGH = W0, H0
+    # (Only this app's crashes: another app of the emulator may well have crashed meanwhile.)
+    crashes = adb("logcat", "-b", "crash", "-d"); bad = [l for l in crashes.splitlines() if "com.jeiel85.dotori" in l]
+    check(not bad, f"nothing crashed: {bad[:3]}")
 
-# The release build says nothing to the log: it opens waiting, sets off at a touch, and the hearts on the screen tell of the first bump.
-adb("uninstall", PKG); adb("install", "-r", RELEASE); PKG = "com.jeiel85.dotori"
-sh("input keyevent 3"); time.sleep(.6); sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity"); check(lambda: (lambda s: s is not None and s["waits"] and s["lives"] == LIVES)(trail()), "the release build opens waiting", 30)
-t = time.time(); tap(ground()); check(lambda: (lambda s: s is not None and s["lives"] < LIVES)(trail()), "set off in the release build, it runs into something", 20); shot("9-release")
-check(not log.since(t), "the release build writes nothing to the log")
-# (Only this app's crashes: another app of the emulator may well have crashed meanwhile.)
-crashes = adb("logcat", "-b", "crash", "-d"); bad = [l for l in crashes.splitlines() if "com.jeiel85.dotori" in l]
-check(not bad, f"nothing crashed: {bad[:3]}")
+if PART in ("", "shell"):
+    def hearts():
+        """The hearts left, as the screen says to a screen reader; None while there is no trail to be read."""
+        return next((int(m[1]) for w, b in shell.nodes(shell.screen()) if (m := re.fullmatch(r"남은 하트 (\d)개", w))), None)
+    # (It runs by itself as soon as it is started, and into things: there is nothing to be done for either.)
+    def begin(): time.sleep(.6)
+    def finish(): shell.check(lambda: shell.named("다시 달리기"), "left to itself, the run ends", 60)
+    def released(): shell.check(lambda: (hearts() or 0) < LIVES, "in the release build it runs into something", 20)
+    shell.run(shell.Game(tag="dotori", name="도토리 달리기", out=OUT, debug=DEBUG, release=RELEASE, how=["화면을 누르면 뛰어요", "부딪히면 하트가 줄어요", "도토리 하나에 10점"], rules=RULES, begin=begin, finish=finish,
+                         close="닫기", again="다시 달리기", playing=lambda xml: shell.named("남은 하트", xml, starts=True), released=released))
 print("all good", flush=True)

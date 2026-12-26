@@ -161,4 +161,28 @@ class CoreTest {
         assertEquals(best.log, Best(best.log).log); assertEquals("1;0;0;0;3", Best("1;0;0;0;3").log)
         for (wrong in listOf("", "2;350;280;24;4", "1;350;280;24", "1;350;280;24;4;1", "1;x;280;24;4", "1;-1;280;24;4", "1;350;351;24;4", "1;350;280;36;4", "1;350;280;24;0")) assertEquals(wrong, "1;0;0;0;0", Best(wrong).log)
     }
+
+    @Test fun `a full-screen ad comes only after two games, and not again for a while`() {
+        val b = Breaks(first = 2, apart = 150)
+        assertFalse("not when the game is opened", b.due(0)); b.finished(); assertFalse("not after the first game", b.due(60))
+        b.finished(); assertTrue("after the second", b.due(120)); assertTrue("asking does not use it up", b.due(121))
+        b.shown(121); assertFalse(b.due(122)); b.finished(); assertFalse("not sooner than two and a half minutes after the last", b.due(270)); assertTrue(b.due(271))
+        b.shown(271); assertFalse(b.due(300)); assertTrue(b.due(500))
+        assertTrue("games count, not asking", Breaks(1, 0).also { it.finished() }.due(0)); assertFalse(Breaks(1, 0).due(999))
+    }
+
+    @Test fun `the best can be wiped`() {
+        val b = Best("1;350;280;24;4"); b.wipe(); assertEquals("1;0;0;0;0", b.log); assertFalse("a first run after it beats nothing", b.note(50, 50, 0)); assertEquals("1;50;50;0;1", b.log)
+    }
+
+    @Test fun `bumped for the last time in the air, the squirrel comes down and goes no farther`() {
+        // Jumping again and again without looking: sooner or later the last heart goes in the air.
+        val r = (1..200).firstNotNullOf { s -> Run(s).let { r -> var n = 0; while (!r.over && n++ < 200 * TICKS) { if (r.grounded) r.jump(); r.tick() }; r.takeIf { it.over && it.y > .3f } } }
+        val far = r.far; val score = r.score; repeat(120) { r.settle(1f / 60) }; assertEquals(0f, r.y, 0f); assertEquals(far, r.far, 0f); assertEquals(score, r.score); assertTrue(r.over)
+        val g = Run(1); g.jump(); g.tick(); val y = g.y; g.settle(.1f); assertEquals("not while it runs", y, g.y, 0f)
+    }
+
+    @Test fun `the runner that shows how to play is never bumped, and picks up acorns high up too`() {
+        for (seed in 1..20) { val r = Run(seed); var again = 0; repeat(120 * TICKS) { if (r.steer() && r.jumps == 2) again++; assertEquals("seed $seed at ${r.time}", 0, r.tick() and BUMP) }; assertTrue(again > 0 && r.nuts > 60) }
+    }
 }

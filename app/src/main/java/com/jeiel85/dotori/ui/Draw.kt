@@ -14,7 +14,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.jeiel85.dotori.core.*
-import kotlin.math.abs
+import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -24,6 +24,8 @@ val INK = Color(0xFF2A2F23)
 val PANEL = Color(0xFFFFFBEF)
 val LEAF = Color(0xFF3E8E45)
 val RED = Color(0xFFD9472F)
+val VEIL = Color(0xFFF3FAEC)
+val WOOD = Color(0xFF8A4A1F)
 private val SKY = Color(0xFFA9DDF3)
 private val SKY_LOW = Color(0xFFE6F6E2)
 private val HILL_FAR = Color(0xFFB7E2AE)
@@ -37,7 +39,7 @@ private val GRASS_LOW = Color(0xFF4F9C45)
 private val SOIL = Color(0xFFB98452)
 private val SOIL_LOW = Color(0xFF93643B)
 
-class Art(val run: ImageBitmap, val jump: ImageBitmap, val log: ImageBitmap, val stump: ImageBitmap, val acorn: ImageBitmap)
+class Art(val run: ImageBitmap, val run2: ImageBitmap, val jump: ImageBitmap, val log: ImageBitmap, val stump: ImageBitmap, val acorn: ImageBitmap)
 /** An acorn picked up: where it was (in metres) and when. */
 class Pop(val x: Float, val y: Float, val born: Float)
 /** The figures 0 to 9 and the "m" after them, laid out once: the metres run are written large in the sky, and change too often to be laid out anew each time. */
@@ -61,17 +63,20 @@ class Lay(val size: Size, val top: Float, val bottom: Float) {
     fun y(high: Float) = floor - high * u
 }
 
-private fun DrawScope.picture(im: ImageBitmap, left: Float, top: Float, wide: Float, high: Float, alpha: Float = 1f) =
+/** How many metres the squirrel goes in one bound. */
+private const val BOUND = 1.9f
+
+internal fun DrawScope.picture(im: ImageBitmap, left: Float, top: Float, wide: Float, high: Float, alpha: Float = 1f) =
     drawImage(im, IntOffset.Zero, IntSize(im.width, im.height), IntOffset(left.toInt(), top.toInt()), IntSize(wide.toInt().coerceAtLeast(1), high.toInt().coerceAtLeast(1)), alpha = alpha)
 
 /** The trail: the sky with the metres run, hills and trees that pass slowly, the ground that passes as fast as the squirrel runs, what is in the way, the acorns and the squirrel. */
-fun DrawScope.forest(art: Art, run: Run, pops: List<Pop>, look: Look, digits: Digits, top: Float, bottom: Float) {
+fun DrawScope.forest(art: Art, run: Run, pops: List<Pop>, look: Look, digits: Digits?, top: Float, bottom: Float) {
     val lay = Lay(size, top, bottom); val u = lay.u; val floor = lay.floor; val far = run.far; val w = size.width
     drawRect(Brush.verticalGradient(listOf(SKY, SKY_LOW), 0f, floor), size = Size(w, floor))
     drawCircle(Color(0xFFFFF8DC).copy(alpha = .7f), u * 1.5f, Offset(w * .82f, top + u * 2f))
 
     for (n in 0 until 5) {
-        val span = w + u * 8f; val cx = ((n * .23f + chance(n, 1) * .1f) * span - far * u * .05f).mod(span) - u * 4f
+        val span = w + u * 8f; val cx = ((n * .23f + chance(n, 1) * .1f) * span - far * u * .05f - look.time * u * .06f).mod(span) - u * 4f
         val cy = top + (floor - top) * (.3f + .3f * chance(n, 2)); val r = u * (.8f + .6f * chance(n, 3))
         for (k in -1..1) drawOval(Color.White.copy(alpha = .7f), Offset(cx + k * r * .9f - r, cy - r * (if (k == 0) .75f else .5f)), Size(2 * r, r * (if (k == 0) 1.5f else 1f)))
     }
@@ -95,11 +100,13 @@ fun DrawScope.forest(art: Art, run: Run, pops: List<Pop>, look: Look, digits: Di
         drawCircle(BUSH, r, Offset(bx, floor - r * .5f)); drawCircle(BUSH, r * .75f, Offset(bx + r * .9f, floor - r * .3f)); drawCircle(BUSH, r * .7f, Offset(bx - r * .85f, floor - r * .25f))
     }
 
-    // The metres run, large and pale: over the trees (on a screen lying on its side they reach that high), behind all that is played with.
-    val text = run.metres.toString(); var wide = digits.m.size.width.toFloat(); for (c in text) wide += digits.glyphs[c - '0'].size.width
-    var gx = (w - wide) / 2; val gy = top + (floor - top) * .08f
-    for (c in text) { val g = digits.glyphs[c - '0']; drawText(g, Color.White, Offset(gx, gy), .85f); gx += g.size.width }
-    drawText(digits.m, Color.White, Offset(gx + u * .08f, gy + digits.glyphs[0].firstBaseline - digits.m.firstBaseline), .85f)
+    // The metres run, large and pale: over the trees (on a screen lying on its side they reach that high), behind all that is played with. (None on the title.)
+    if (digits != null) {
+        val text = run.metres.toString(); var wide = digits.m.size.width.toFloat(); for (c in text) wide += digits.glyphs[c - '0'].size.width
+        var gx = (w - wide) / 2; val gy = top + (floor - top) * .08f
+        for (c in text) { val g = digits.glyphs[c - '0']; drawText(g, Color.White, Offset(gx, gy), .85f); gx += g.size.width }
+        drawText(digits.m, Color.White, Offset(gx + u * .08f, gy + digits.glyphs[0].firstBaseline - digits.m.firstBaseline), .85f)
+    }
 
     // The ground: soil with stones in it, grass on top.
     drawRect(Brush.verticalGradient(listOf(SOIL, SOIL_LOW), floor, size.height), Offset(0f, floor), Size(w, size.height - floor))
@@ -131,10 +138,11 @@ fun DrawScope.forest(art: Art, run: Run, pops: List<Pop>, look: Look, digits: Di
     drawOval(Color.Black.copy(alpha = .2f * (1f - y / 9f).coerceIn(.3f, 1f)), Offset(lay.x(far, far + WIDE / 2 - under / 2), floor - u * .03f), Size(under * u, u * .2f))
     val alpha = if (run.safe > 0f && !run.over && (look.time * 9f).toInt() % 2 == 0) .4f else 1f
     if (run.grounded) {
-        // (One picture for running: it bobs and rocks with its strides.)
-        val stride = if (look.started && !run.over) far * 2.7f else 0f
-        val pw = 1.95f * u; val ph = pw * art.run.height / art.run.width; val lift = abs(sin(stride)) * u * .12f
-        rotate(if (run.over) -22f else sin(stride * 2f) * 3f, Offset(right - u * .5f, lay.y(.5f))) { picture(art.run, right + u * .12f - pw, floor + u * .04f - lift - ph, pw, ph, alpha) }
+        // (Two pictures for running, stretched and gathered: a bound every so many metres, off the ground while it is stretched.)
+        val going = look.started && !run.over; val bound = if (going) (far / BOUND).mod(1f) else 0f; val stretched = bound < .5f; val im = if (stretched) art.run else art.run2
+        // (Both were made small alike: the gathered one is as much narrower as its picture is.)
+        val pw = 1.95f * u * im.width / art.run.width; val ph = pw * im.height / im.width; val lift = if (going && stretched) sin(bound * 2 * PI.toFloat()) * u * .14f else 0f
+        rotate(if (run.over) -22f else if (going) sin(bound * 2 * PI.toFloat()) * -3f else 0f, Offset(right - u * .5f, lay.y(.5f))) { picture(im, right + u * (if (stretched) .12f else 0f) - pw, floor + u * .04f - lift - ph, pw, ph, alpha) }
     } else {
         val pw = 1.75f * u; val ph = pw * art.jump.height / art.jump.width
         rotate(if (run.over) -22f else (-run.vy * 1.4f).coerceIn(-20f, 20f), Offset(right - u * .55f, lay.y(y + .55f))) { picture(art.jump, right + u * .1f - pw, lay.y(y) + u * .12f - ph, pw, ph, alpha) }
