@@ -221,7 +221,8 @@ fun Trail(walk: Walk, best: Best, sound: Sounds, soundOn: Boolean, setSound: () 
             Button({ ads.between { again() } }, Modifier.padding(top = 16.dp).heightIn(min = 52.dp).widthIn(min = 180.dp)) { Text("다시 달리기", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             if (leave != null) TextButton({ ads.between { tell?.invoke("leave"); leave() } }, Modifier.padding(top = 4.dp).heightIn(min = 48.dp)) { Text("처음 화면으로", fontSize = 15.sp, color = INK) }
         }
-        if (sheet == "pause") Panel("잠깐 멈춤", { resume() }) {
+        // (A touch beside this one does nothing: a run gone on with by accident would be bumped.)
+        if (sheet == "pause") Panel("잠깐 멈춤", null) {
             Button({ resume() }, Modifier.heightIn(min = 52.dp).widthIn(min = 200.dp)) { Text("계속하기", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             OutlinedButton({ sheet = "rules" }, Modifier.padding(top = 8.dp).heightIn(min = 52.dp).widthIn(min = 200.dp)) { Text("놀이 방법", fontSize = 16.sp, color = INK) }
             Row(
