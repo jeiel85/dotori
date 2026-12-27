@@ -1,1 +1,7 @@
-First closed test. Ads are test ads, and permanent ad removal is not on sale yet.
+The game has been rebuilt from the ground up.
+- Ride a rolling acorn, smash everything smaller than it and grow
+- Seven lands from the forest floor to outer space, 42 things to break
+- 9 animal friends stacked on your head, a blazing acorn, upgrades
+- All new art, sound and music
+- Watch an ad to continue a run
+Best scores of earlier versions are not carried over.
