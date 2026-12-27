@@ -4,4 +4,4 @@ dependencyResolutionManagement {
   repositories { google(); mavenCentral() }
 }
 rootProject.name = "dotori"
-include(":game", ":desktop")
+include(":app", ":game", ":desktop")

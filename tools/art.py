@@ -40,7 +40,7 @@ def have(n): e = (ART / f"{n}.png").exists(); (None if e else missing.append(n))
 
 for n in range(7):
     if have(f"land{n}"): save(Image.open(ART / f"land{n}.png").convert("RGB").resize((1536, 1024), Image.LANCZOS), f"land{n}")
-if have("title"): save(Image.open(ART / "title.png").convert("RGB"), "title")
+if have("key-a"): save(Image.open(ART / "key-a.png").convert("RGB"), "title")
 if have("acorn"): c = Image.fromarray(clear("acorn"), "RGBA"); c = c.crop(c.getbbox()); save(c.resize((384, round(384 * c.height / c.width)), Image.LANCZOS), "acorn")
 SHEETS = [("squirrel", [f"squirrel{k}" for k in range(6)], 512, True), ("riders1", [f"rider{k}" for k in range(6)], 320, False), ("riders2", ["rider6", "rider7", "rider8", "balloon", "leaf", "wind"], 420, False), ("gear", [f"gear{k}" for k in range(5)] + ["snowflake"], 260, False)] + [(f"things{n}", [f"t{n}{k}" for k in range(6)], 300, False) for n in range(7)]
 for sheet, names, size, same in SHEETS:
@@ -48,7 +48,12 @@ for sheet, names, size, same in SHEETS:
 mark = OUT / "stand-in.txt"; mark.unlink(missing_ok=True)
 if missing: print("not drawn yet:", ", ".join(missing))
 if missing and "--stand-in" in sys.argv:
-    if "title" in missing: Image.new("RGB", (1024, 1536), (233, 201, 138)).save(OUT / "title.png")
+    if "key-a" in missing: Image.new("RGB", (1024, 1536), (233, 201, 138)).save(OUT / "title.png")
+    for n in range(7):
+        if f"land{n}" in missing:
+            im = Image.new("RGB", (1536, 1024), [(233, 201, 138), (190, 217, 204), (239, 190, 140), (240, 184, 136), (120, 130, 150), (160, 200, 214), (30, 34, 58)][n]); d = ImageDraw.Draw(im)
+            for k in range(9): d.ellipse((k * 190 - 120, 560 + k % 3 * 60, k * 190 + 260, 1500), fill=tuple(int(c * (.78 + .05 * (k % 3))) for c in im.getpixel((5, 5))))
+            im.save(OUT / f"land{n}.png")
     if "acorn" in missing:
         im = Image.new("RGBA", (384, 384), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.ellipse((4, 4, 379, 379), fill=(183, 110, 45)); d.pieslice((4, 4, 379, 379), 180, 360, fill=(106, 63, 42)); d.rectangle((180, 0, 204, 30), fill=(74, 43, 31)); d.ellipse((90, 220, 140, 300), fill=(226, 166, 43)); im.save(OUT / "acorn.png")
     for sheet, names, size, same in SHEETS:

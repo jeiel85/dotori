@@ -35,7 +35,7 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
     private val bits = Bits(kit); private val dice = Random(4)
     var time = 0f; private set
     private var owed = 0f; private var stop = 0f; private var slow = 0f; private var shake = 0f; private var flash = 0f; private var punch = 0f
-    private var wide = 15f; private var cy = 0f; private var ahead = 0f; private var settled = false
+    private var wide = 12f; private var cy = 0f; private var ahead = 0f; private var settled = false
     /** Since it has outgrown a land: 0 to 1, while everything draws back. */
     private var leap = 1f
     private var was = 0; private var turn = 0f
@@ -76,8 +76,8 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
     /** The camera: the faster and the higher, the further away; the ground lies a little below the middle. */
     private fun look(dt: Float) {
         val g = (run.hills.y(run.x) + run.hills.y(run.x + 4f) + run.hills.y(run.x + 8f)) / 3; val high = max(0f, run.y - g)
-        val want = 14.5f + ((run.vx - 9f) / 15f).coerceIn(0f, 1f) * 5.5f + (high - 5f).coerceIn(0f, 8f) * .5f; val k = if (settled) min(1f, dt * 1.8f) else 1f; wide += (want - wide) * k
-        val y = g + (high * .45f).coerceAtMost(6f) + wide * tallness * .10f; cy += (y - cy) * (if (settled) min(1f, dt * 4.5f) else 1f); ahead += ((.22f + (run.vx - 9f) * .006f).coerceIn(.18f, .32f) - ahead) * k; settled = true
+        val want = 10.8f + (run.r - Rules.SMALL) * 4.5f + ((run.vx - 9f) / 15f).coerceIn(0f, 1f) * 5f + (high - 5f).coerceIn(0f, 8f) * .5f; val k = if (settled) min(1f, dt * 1.8f) else 1f; wide += (want - wide) * k
+        val y = g + (high * .45f).coerceAtMost(6f) + wide * tallness * .155f; cy += (y - cy) * (if (settled) min(1f, dt * 4.5f) else 1f); ahead += ((.22f + (run.vx - 9f) * .006f).coerceIn(.18f, .32f) - ahead) * k; settled = true
     }
     private val far get() = Rules.SHRINK + (1 - Rules.SHRINK) * Interpolation.pow3.apply(leap)
 
@@ -122,7 +122,7 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
     // ---- What is seen
     fun draw() {
         val b = kit.batch; val f = far; val vw = wide * f * (1 - punch * .03f); val s = shake * shake * .5f * f; val t = time * 38f
-        cam.viewportWidth = vw; cam.viewportHeight = vw * tallness; val push = 1 - Interpolation.pow2.apply(leap); cam.position.set(run.x + vw * ahead + sin(t * 1.1f) * s, MathUtils.lerp(cy, run.y + vw * tallness * .05f, push * .6f) + sin(t * 1.7f + 1) * s, 0f); cam.update()
+        cam.viewportWidth = vw; cam.viewportHeight = vw * tallness; val push = 1 - Interpolation.pow2.apply(leap); cam.position.set(run.x + vw * ahead + sin(t * 1.1f) * s, MathUtils.lerp(cy, run.y + vw * tallness * .10f, push * .6f) + sin(t * 1.7f + 1) * s, 0f); cam.update()
         val tone = TONES[run.land % LANDS]; Gdx.gl.glClearColor(tone.sky.r, tone.sky.g, tone.sky.b, 1f); Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
         b.projectionMatrix = glass.combined; b.begin(); sky(); b.end()
         b.projectionMatrix = cam.combined; b.begin(); back(); prizes(); ground(); things(); bits.draw(); acorn(); fallen(); winter(); b.end()

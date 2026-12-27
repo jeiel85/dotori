@@ -1,203 +1,115 @@
-"""Runs the squirrel by touch on a 1080x2400 phone emulator and keeps screenshots.
+"""The whole game tried by touch on a phone or an emulator.
 
-python tools/play.py <debug apk> <re-signed release apk> <output folder> [play | shell]
-Two parts that do not need each other (CI runs them side by side): "play" is the trail itself; "shell" is what is around it (see tools/shell.py): the title and its pages, the pause, the ads, the release build. Without a part named, both.
-The trail is a picture. What happens on it is read from what the debug build writes to the log (tag "dotori": "start", "jump 1" or "jump 2", "land", "nut 3" (acorns so far),
-"bump 2" (hearts left), "over 230 180 5" (score, metres, acorns), "held", "resumed", "go" (counted after a pause), "again" (a new run, which sets off by itself), "leave").
-This part opens the trail at once, on a way that is known, without ads (--ei seed N --ez ads false): there the squirrel waits for a first touch.
-A script cannot time jumps over things (a touch sent through adb comes some tenths of a second late, and not always as late), so it does not try to run well:
-it lets the squirrel run into things and looks at what is counted, jumps where nothing depends on when, and holds the run and goes on.
+python3 tools/play.py <debug apk> <release apk> <folder for pictures> [game | release]
+The game is one picture, so the debug build says to the log (tag "dotori") which screen is up ("screen PLAY NONE"), where its buttons are ("places 게임 시작:0.500,0.790|…", in parts of the screen),
+how the run stands ("run 0 ROLL 1 3 size 62 speed 9 lead 31 leaves 4": land, rolling or lost, how many ride along, things broken in tens) and what ads and shop do. The release build says nothing: there only pictures and the absence of a crash are looked at.
+"game" plays the debug build only, "release" opens the release build only (the two can run at the same time on two emulators); without a word both are done.
 """
-import queue, re, subprocess, sys, threading, time
+import re, subprocess, sys, threading, time
 from pathlib import Path
+DEBUG, RELEASE, OUT = sys.argv[1], sys.argv[2], Path(sys.argv[3]); PART = sys.argv[4] if len(sys.argv) > 4 else "both"; OUT.mkdir(parents=True, exist_ok=True)
+APP = "com.jeiel85.dotori"; PKG = APP + ".debug"; lines = []; begun = time.time()
 
-sys.path.insert(0, str(Path(__file__).parent)); import shell
+def adb(*a, raw=False, wait=120, ok=True):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=wait)
+    if ok and r.returncode: raise SystemExit(f"FAILED adb {' '.join(a)[:80]}: {r.stderr.decode(errors='replace')[:300]}")
+    return r.stdout if raw else r.stdout.decode("utf-8", "replace")
+def sh(c, **k): return adb("shell", c, **k)
+def shot(name): (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True)); say(f"shot {name}")
+def say(s): print(f"{time.time() - begun:6.1f} {s}", flush=True)
+def fail(s): shot("failed"); say("FAILED " + s); print(sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", ok=False), [(w, b) for w, b in nodes()][:12]); print("\n".join(lines[-40:])); raise SystemExit(1)
+def nodes():
+    """Words and places of what the system shows (the game itself is one picture without words)."""
+    xml = sh("uiautomator dump /data/local/tmp/u.xml >/dev/null 2>&1; cat /data/local/tmp/u.xml", ok=False)
+    return [(w, tuple(map(int, b))) for n in re.findall(r"<node [^>]*>", xml) for w in re.findall(r'(?:text|content-desc)="([^"]+)"', n) for b in re.findall(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)]
+def middle(b): sh(f"input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}")
+def clear():
+    """Closes what the system lays over a game at first: the note about the full screen, and a slow emulator's "isn't responding"."""
+    for _ in range(4):
+        b = next((b for w, b in nodes() if w in ("Got it", "Wait", "확인", "대기")), None)
+        if b is None: return
+        say("closed a note of the system"); middle(b); time.sleep(1)
+def listen():
+    p = subprocess.Popen(["adb", "logcat", "-v", "raw", "-s", "dotori:D"], stdout=subprocess.PIPE)
+    for l in p.stdout: lines.append(l.decode("utf-8", "replace").rstrip())
+def last(head): return next((l for l in reversed(lines) if l.startswith(head)), "")
+def until(what, test, wait=25):
+    end = time.time() + wait
+    while time.time() < end:
+        if test(): return
+        time.sleep(.1)
+    fail(f"waited {wait} s for {what}; screen: {last('screen')!r}, run: {last('run')!r}")
+def screen(want, wait=25): until(f"screen {want}", lambda: last("screen") == f"screen {want}", wait); time.sleep(.25)
+def places(): return {n: (float(x), float(y)) for n, x, y in re.findall(r"([^|:]+):([\d.]+),([\d.]+)", last("places").removeprefix("places "))}
+def press(name):
+    if APP not in sh("dumpsys window | grep mCurrentFocus", ok=False): clear()
+    until(f"the button {name}", lambda: name in places(), 12); x, y = places()[name]; sh(f"input tap {round(x * W)} {round(y * H)}")
+def run(): m = re.match(r"run (\d+) (\w+) (\d+) (\d+) size (\d+) speed (-?\d+) lead (-?\d+) leaves (\d+)", last("run")); return m.groups() if m else None
+def hold(ms, x=.5, y=.7): sh(f"input swipe {round(W * x)} {round(H * y)} {round(W * x)} {round(H * y)} {ms}")
+def roll(most, then="LOST"):
+    """Holds and lets go without looking until winter is there. (A run that was gone on with once ends with its result, `then`.)"""
+    n = 0; end = time.time() + most
+    while run()[1] != "LOST" and time.time() < end and last("screen") == "screen PLAY NONE": hold(420 + n % 3 * 160, .2 + n % 4 * .2); n += 1
+    say(f"{n} holds: {last('run')}")
+    if run()[1] != "LOST": until("winter", lambda: run()[1] == "LOST", 200)
+    screen(f"PLAY {then}", 40)
+def kept(name): m = re.search(rf'name="{name}">([^<]*)<', sh(f"run-as {PKG} cat shared_prefs/rolling.xml", ok=False)); return m and m[1]
+def crashed(): return re.search(r"FATAL EXCEPTION.*|signal \d+ \(SIG.*|ANR in com\.jeiel85.*", adb("logcat", "-d", "-b", "main,crash,system", "-t", "3000"))
+def start(*extra): sh(f"am start -W -n {PKG}/{APP}.MainActivity " + " ".join(extra))
 
-DEBUG, RELEASE, OUT = sys.argv[1], sys.argv[2], Path(sys.argv[3]); PART = sys.argv[4] if len(sys.argv) > 4 else ""
-PKG = "com.jeiel85.dotori.debug"
-OUT.mkdir(parents=True, exist_ok=True)
-HAPPENED = ("start", "jump", "land", "nut", "bump", "over", "held", "resumed", "go", "again")
-HINT, FIRST, RULES = "화면을 누르면 달리기 시작해요", "화면을 누르면 뛰어요", "다람쥐가 숲길을 달려요"
-LIVES = 3
+adb("logcat", "-c"); threading.Thread(target=listen, daemon=True).start()
+sh("settings put secure immersive_mode_confirmations confirmed", ok=False)
+# (A slow emulator's launcher likes to stop answering, and says so over the game. What happens to the game itself is read from the log: crashed().)
+sh("settings put global hide_error_dialogs 1", ok=False)
+# (An emulator that draws without a graphics card is slow: with fewer points the same screen goes several times as fast. A phone is left as it is.)
+if "sdk" in sh("getprop ro.product.model").lower(): sh("wm size 720x1600; wm density 280"); time.sleep(3)
+size = re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]; W, H = map(int, size)
+adb("uninstall", PKG, ok=False); adb("install", "-r", "-g", DEBUG, wait=240); start("--ei seed 11")
+screen("TITLE NONE", 60); clear(); shot("title")
 
-def adb(*a, raw=False, wait=240):
-    # A command the emulator never answers is named at once, instead of holding the whole run until its time is up.
-    try: r = subprocess.run(["adb", *a], capture_output=True, check=True, timeout=wait).stdout
-    except subprocess.TimeoutExpired: print(f"FAILED adb {' '.join(a)[:90]} gave no answer in {wait} s", flush=True); raise
-    return r if raw else r.decode("utf-8", "replace")
-def sh(c): return adb("shell", c)
-def shot(name): (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True)); print("shot", name, flush=True)
-def save(): return sh(f"run-as {PKG} cat shared_prefs/play.xml 2>/dev/null || true") if PKG.endswith(".debug") else ""
+def game():
+    for name, over in (("겨울 채비", "SHED"), ("부순 것", "BOOK"), ("놀이 방법", "HOW"), ("만든 이들", "CREDITS"), ("설정", "SETTINGS")):
+        press(name); screen(f"TITLE {over}"); shot(over.lower())
+        if over == "BOOK": press("뒤 쪽"); time.sleep(.3)
+        if over != "SETTINGS": press("돌아가기") if over == "SHED" else sh("input keyevent 4"); screen("TITLE NONE")
+    press("소리"); until("sound off", lambda: kept("sound") == "off", 8); press("소리"); until("sound on", lambda: kept("sound") == "on", 8)
+    press("기록 지우기"); screen("TITLE WIPE"); press("그만두기"); screen("TITLE SETTINGS"); sh("input keyevent 4"); screen("TITLE NONE"); say("pages and the back key work")
 
-class Log:
-    """What the debug build says as it happens, each word with the moment it arrived here."""
-    def __init__(self):
-        subprocess.run(["adb", "logcat", "-c"], check=False, timeout=60)
-        self.p = subprocess.Popen(["adb", "logcat", "-v", "raw", "-s", "dotori:D"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.q = queue.Queue(); self.all = []
-        threading.Thread(target=self.read, daemon=True).start()
-    def read(self):
-        for line in self.p.stdout: self.q.put((time.time(), line.decode("utf-8", "replace").split()))
-    def take(self, wait=0.0):
-        """Takes in what was said since the last call; waits up to `wait` seconds for the first of it."""
-        got = []
-        try:
-            got.append(self.q.get(timeout=wait) if wait > 0 else self.q.get_nowait())
-            while True: got.append(self.q.get_nowait())
-        except queue.Empty: pass
-        for t, w in got:
-            if w and w[0] in HAPPENED: self.all.append((t, w))
-    def since(self, since): self.take(); return [w for t, w in self.all if t >= since]
-    def said(self, word, since=0.0): return [w for w in self.since(since) if w[0] == word]
-    def wait(self, word, seconds, since):
-        """The first time `word` is said after the moment `since`, waited for up to some seconds from now; None if it is not said."""
-        end = time.time() + seconds
-        while True:
-            x = self.said(word, since)
-            if x or time.time() >= end: return x[0] if x else None
-            self.take(.3)
+    press("게임 시작"); screen("PLAY NONE"); until("a run", lambda: run() and run()[1] == "ROLL", 10); shot("play")
+    hold(500); hold(600); time.sleep(.5); sh("input keyevent 4"); screen("PLAY PAUSE"); shot("pause"); press("계속하기"); screen("PLAY NONE")
+    sh("input keyevent 3"); time.sleep(1.5); start(); screen("PLAY PAUSE", 15); press("계속하기"); screen("PLAY NONE"); say("pausing, leaving and coming back work")
+    for k in range(5): hold(500)
+    until("something broken", lambda: int(run()[3]) > 0 or run()[1] == "LOST", 60); shot("rolling"); roll(100)
+    time.sleep(.6); shot("lost")
+    # Going on for an ad, if one came (that is up to the network): the test ad is watched, closed, and the run goes on.
+    until("an answer of the ads", lambda: any(l.startswith("ads reward") for l in lines), 40); say(last("ads reward"))
+    if "이어 하기" in places():
+        press("이어 하기"); until("the ad", lambda: last("ads reward shown") or last("ads reward closed"), 20); say("an ad is up"); time.sleep(4); shot("ad")
+        end = time.time() + 75
+        while time.time() < end and not last("ads reward closed"):
+            if last("ads reward earned"):
+                b = next((b for w, b in nodes() if re.search("close|skip|닫기|dismiss", w, re.I)), None)
+                if b: middle(b)
+                else: sh("input keyevent 4")
+            time.sleep(2)
+        until("the ad to be closed", lambda: last("ads reward closed"), 5); say(last("ads reward closed"))
+        if last("ads reward closed").endswith("true"):
+            screen("PLAY NONE", 15); shot("revived"); roll(100, "RESULT")
+        else: screen("PLAY LOST", 15); press("끝내기")
+    else: press("끝내기")
+    screen("PLAY RESULT", 40); time.sleep(1.2); shot("result"); save = kept("save"); say(f"kept: {save}"); assert save and save.startswith("2;") and int(save.split(";")[1]) > 0, save
+    press("다시 달리기"); screen("PLAY NONE", 20); hold(400); press("멈춤"); screen("PLAY PAUSE"); press("처음 화면으로"); screen("TITLE NONE"); assert "이어 하기" in places(), places(); shot("going"); press("이어 하기"); screen("PLAY NONE")
+    sh(f"am force-stop {PKG}"); start(); screen("TITLE NONE", 60); assert kept("save") == save, (kept("save"), save); say("a run left, gone on with, and the record after a restart are right")
+    if (c := crashed()): fail(c[0])
+    sh(f"am force-stop {PKG}")
 
-def screen(tries=4):
-    xml = sh("uiautomator dump /data/local/tmp/u.xml >/dev/null 2>&1; cat /data/local/tmp/u.xml 2>/dev/null; rm -f /data/local/tmp/u.xml")
-    # Another app of the emulator that hangs puts its dialog over the trail: it is told to wait. A screen that could not be read is read again.
-    m = re.search(r'text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
-    if m and tries: x0, y0, x1, y1 = map(int, m.groups()); sh(f"input tap {(x0 + x1) // 2} {(y0 + y1) // 2}"); time.sleep(1); return screen(tries - 1)
-    if "<node" not in xml and tries: time.sleep(.3); return screen(tries - 1)
-    return xml
-def tap(p, rest=.15): sh(f"input tap {int(p[0])} {int(p[1])}"); time.sleep(rest)
-def check(ok, what, seconds=8):
-    """ok may be a function: it is then asked again for a few seconds."""
-    if callable(ok):
-        end = time.time() + seconds; good = ok()
-        while not good and time.time() < end: time.sleep(.4); good = ok()
-        ok = good
-    print("ok" if ok else "FAILED", what, flush=True)
-    if not ok:
-        shot("failed"); xml = screen(); (OUT / "failed.xml").write_text(xml, "utf-8")
-        print("on the screen:", says(xml)[:30], "| saved:", saved(), "| the log's last words:", [" ".join(w) for t, w in log.all[-25:]], flush=True)
-        raise SystemExit(what)
-def nodes(xml):
-    out = []
-    for n in re.findall(r"<node [^>]*>", xml):
-        words = re.search(r'content-desc="([^"]+)"', n) or re.search(r'text="([^"]+)"', n); b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
-        if words and b: out.append((words[1], tuple(int(v) for v in b.groups())))
-    return out
-def says(xml=None): return [w for w, b in nodes(xml or screen())]
-def middle(b): return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-def find(words, xml=None, starts=False):
-    b = next((b for w, b in nodes(xml or screen()) if (w.startswith(words) if starts else w == words)), None)
-    return middle(b) if b else None
-def named(words, xml=None, starts=False): return find(words, xml, starts) is not None
-def trail(xml=None):
-    """The trail as the screen tells it: the hearts, the acorns, the metres (as they were when something was last counted), what is up, and whether it waits for the first touch. None while it cannot be read."""
-    xml = xml or screen(); g = {"xml": xml, "lives": None, "nuts": None, "metres": None, "panel": None, "waits": False}
-    for w in says(xml):
-        if x := re.fullmatch(r"남은 하트 (\d)개", w): g["lives"] = int(x[1])
-        elif x := re.fullmatch(r"도토리 (\d+)개", w): g["nuts"] = int(x[1])
-        elif x := re.fullmatch(r"숲길\. 달린 거리 (\d+)미터", w): g["metres"] = int(x[1])
-        elif w == "계속하기": g["panel"] = "held"
-        elif w == "다시 달리기": g["panel"] = "over"
-        elif w.startswith(RULES): g["panel"] = "rules"
-        elif w.startswith(HINT): g["waits"] = True
-    return g if g["lives"] is not None and g["nuts"] is not None and g["metres"] is not None else None
-def saved():
-    """What is written down (the debug build only), or None."""
-    b = re.search(r'name="best">([^<]*)<', save()); return b[1] if b else None
-def start(fresh=False, seed=3):
-    """Opens the game on a way, `fresh` with nothing written down at all (the debug build only). Gives the trail as it came up."""
-    sh("input keyevent 3"); time.sleep(.6); sh(f"am force-stop {PKG}")
-    if fresh: subprocess.run(["adb", "shell", f"run-as {PKG} sh -c 'rm -f shared_prefs/play.xml'"], check=True)
-    sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity --ei seed {seed} --ez ads false"); began = time.time(); g = trail()
-    while not g:
-        if time.time() - began > 40: check(False, "the trail came up")
-        time.sleep(1); g = trail()
-    return g
-def goes_on(what):
-    """계속하기 is touched: three numbers are counted, and only then does it run on."""
-    t = time.time(); tap(find("계속하기")); check(log.wait("resumed", 4, t) == ["resumed"], f"{what}: 계속하기"); check(log.wait("go", 6, t) == ["go"], f"{what}: counted, it runs on")
-def ground(): return (WIDE // 2, int(HIGH * .88))
-def run_out(t0, what):
-    """Left to itself the squirrel runs into three things. Gives what the end said: score, metres, acorns."""
-    over = log.wait("over", 60, t0); check(over is not None, f"{what}: left to itself, the run ends"); said = log.since(t0)
-    bumps = [w[1] for w in said if w[0] == "bump"]; nuts = [int(w[1]) for w in said if w[0] == "nut"]; s, m, n = (int(v) for v in over[1:])
-    check(bumps == ["2", "1", "0"], f"{what}: three bumps, a heart less each time: {bumps}")
-    check(nuts == list(range(1, len(nuts) + 1)) and n == len(nuts) and s == m + 10 * n and m > 20, f"{what}: the acorns are counted one by one, and the score is the metres and ten for each: {over} {nuts}")
-    check(not [w for w in said if w[0] in ("jump", "land")], f"{what}: and it never jumped")
-    return s, m, n
+def release():
+    spot = places()["게임 시작"][1]; sh(f"am force-stop {PKG}"); adb("uninstall", APP, ok=False); adb("install", "-r", RELEASE, wait=240); sh(f"am start -W -n {APP}/.MainActivity"); time.sleep(9); clear(); shot("release-title")
+    x, y = .5, spot; sh(f"input tap {round(x * W)} {round(y * H)}"); time.sleep(2.5); hold(700); time.sleep(1.2); shot("release-play")
+    a, b = ((OUT / f"release-{n}.png").stat().st_size for n in ("title", "play")); assert min(a, b) > 300_000, f"pictures of the release build are nearly empty: {a}, {b}"
+    assert APP in sh("dumpsys activity activities | grep -m1 ResumedActivity"), "the release build is not in front"
+    if (c := crashed()): fail(c[0])
 
-if PART in ("", "play"):
-    adb("install", "-r", DEBUG); log = Log(); WIDE, HIGH = (int(v) for v in re.search(r"(\d+)x(\d+)", sh("wm size")).groups())
-    g = start(fresh=True); shot("1-start"); log.take()
-    check(g["lives"] == LIVES and g["nuts"] == 0 and g["metres"] == 0 and g["panel"] is None and g["waits"] and any(FIRST in w for w in says(g["xml"])), "the squirrel waits, and the first time it is said how to jump")
-    check(saved() is None, "nothing is written down yet"); PAUSE = find("잠깐 멈춤", g["xml"]); check(PAUSE is not None, "the button that stops the run is there")
-
-    # The first touch sets it off, and is no jump. Left to itself it runs into three things.
-    t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "the first touch sets it off")
-    S, M, N = run_out(t0, "the first run"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail(); shot("3-over")
-    check(g["lives"] == 0 and g["nuts"] == N and g["metres"] == M and named(f"{S}점", g["xml"]) and named(f"달린 거리 {M}m · 도토리 {N}개", g["xml"]) and named(f"최고 {S}점", g["xml"]) and not named("새 기록", g["xml"]), "the panel says how it went; a first run beats nothing")
-    check(lambda: saved() == f"1;{S};{M};{N};1", f"written down: {saved()}")
-    t = time.time(); tap((WIDE // 2, int(HIGH * .93))); time.sleep(.6); check(not log.since(t), "a touch beside the end panel does nothing")
-    t = time.time(); tap(find("다시 달리기", g["xml"])); check(log.wait("again", 4, t) == ["again"], "again")
-    check(lambda: (lambda s: s is not None and s["panel"] is None and not s["waits"])(trail()), "a new run is under way at once"); check(not any(FIRST in w for w in says()), "and how to jump is not said a second time")
-    over = log.wait("over", 60, t); check(over is not None, "it runs to its end too")
-
-    # Jumps. A touch while running is a jump, and it comes down again.
-    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "set off to jump")
-    t = time.time(); tap(ground(), 0); j = log.wait("jump", 4, t); check(j == ["jump", "1"], f"a touch is a jump: {j}"); check(log.wait("land", 4, t) is not None, "and it comes down")
-    # Two touches a third of a second apart are a jump and one more in the air. (Tried a few times, each in a run begun anew so that it is not over meanwhile:
-    # the touches do not always come as far apart as they were sent, and a second one that comes after the landing is another first jump.)
-    twice = False; heard = []
-    for go in range(4):
-        g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "set off for two jumps")
-        for n in range(2):
-            x, y = ground(); sh(f"input tap {x} {y} & sleep 0.35; input tap {x} {y}; wait"); time.sleep(1.5)
-            heard = [w[1] for w in log.said("jump", t0)]; twice = any(a == "1" and b == "2" for a, b in zip(heard, heard[1:]))
-            if twice: break
-        if twice: break
-    check(twice, f"two touches are a jump and one more in the air: the jumps of the last try were {heard}")
-
-    # Held and gone on with.
-    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to hold")
-    tap(PAUSE, 0); check(log.wait("held", 4, t0) == ["held"], "held by its button"); check(lambda: (trail() or {}).get("panel") == "held", "and says so"); shot("4-held")
-    tap(find("놀이 방법")); check(lambda: (trail() or {}).get("panel") == "rules", "the rules over a held run"); sh("input keyevent 4"); check(lambda: (trail() or {}).get("panel") == "held", "and back to the held run"); log.take(.5)
-    t = time.time(); tap(ground()); time.sleep(4); check(not log.since(t), "held, nothing happens, and a touch beside the panel is no jump")
-    t = time.time(); goes_on("held by its button"); check(log.wait("bump", 12, t) is not None, "and it runs on (into something)")
-    # Back holds it (if it is not over already).
-    t = time.time(); sh("input keyevent 4"); h = log.wait("held", 4, t)
-    if h is None and log.said("over", t0): print("(the run was over before back could hold it)", flush=True)
-    else: check(h == ["held"], "back holds the run"); check(lambda: (trail() or {}).get("panel") == "held", "and says so")
-    # Leaving the app holds it, and it is still held on coming back; gone on with, it runs to its end.
-    g = start(); t0 = time.time(); tap(ground()); check(log.wait("start", 4, t0) == ["start"], "a run to leave"); sh("input keyevent 3"); check(log.wait("held", 6, t0) == ["held"], "leaving the app holds the run")
-    sh(f"am start -W -n {PKG}/com.jeiel85.dotori.ui.MainActivity --ez ads false"); check(lambda: (trail() or {}).get("panel") == "held", "and it is still held on coming back", 20)
-    goes_on("left and come back to")
-    over = log.wait("over", 60, t0); check(over is not None, "it runs to its end"); check(lambda: (trail() or {}).get("panel") == "over", "the end is said"); g = trail()
-    # Every run that ended since nothing was written down said so in the log: what is written down is the best of them, and only a run that beat them all is called a new best.
-    ends = [[int(v) for v in w[1:]] for w in log.said("over")]; want = f"1;{max(e[0] for e in ends)};{max(e[1] for e in ends)};{max(e[2] for e in ends)};{len(ends)}"
-    check(all(e[0] == e[1] + 10 * e[2] for e in ends) and len(ends) >= 2, f"the scores add up: {ends}"); check(lambda: saved() == want, f"the best of the runs that ended is written down: {saved()} for {want}")
-    check(named("새 기록", g["xml"]) == (ends[-1][0] > max(e[0] for e in ends[:-1])) and named(f"최고 {max(e[0] for e in ends)}점", g["xml"]), "a new best is said only of a run that beat the others")
-
-    # Other shapes of screen: opened anew in each, it waits, sets off at a touch and runs into something.
-    def whole(what, wide, high):
-        global WIDE, HIGH
-        WIDE, HIGH = wide, high; g = start(); shot(what.replace(" ", "-")); check(g["panel"] is None and g["waits"] and g["lives"] == LIVES, f"{what}: the squirrel waits")
-        t = time.time(); tap(ground()); check(log.wait("start", 4, t) == ["start"], f"{what}: set off"); b = log.wait("bump", 12, t); check(b == ["bump", "2"], f"{what}: and runs into the first thing: {b}")
-    W0, H0 = WIDE, HIGH
-    sh("wm size 720x1280; wm density 320"); time.sleep(2); whole("a small phone", 720, 1280)
-    sh("wm size reset; wm density reset"); time.sleep(2); shell.turn(1); time.sleep(2); whole("on its side", H0, W0)
-    shell.turn(0); time.sleep(2); sh("settings put system font_scale 1.3"); time.sleep(2); whole("large letters", W0, H0)
-    sh("settings put system font_scale 1.0"); time.sleep(1); WIDE, HIGH = W0, H0
-    # (Only this app's crashes: another app of the emulator may well have crashed meanwhile.)
-    crashes = adb("logcat", "-b", "crash", "-d"); bad = [l for l in crashes.splitlines() if "com.jeiel85.dotori" in l]
-    check(not bad, f"nothing crashed: {bad[:3]}")
-
-if PART in ("", "shell"):
-    def hearts():
-        """The hearts left, as the screen says to a screen reader; None while there is no trail to be read."""
-        return next((int(m[1]) for w, b in shell.nodes(shell.screen()) if (m := re.fullmatch(r"남은 하트 (\d)개", w))), None)
-    # (It runs by itself as soon as it is started, and into things: there is nothing to be done for either.)
-    def begin(): time.sleep(.6)
-    def finish(): shell.check(lambda: shell.named("다시 달리기"), "left to itself, the run ends", 60)
-    def released(): shell.check(lambda: (hearts() or 0) < LIVES, "in the release build it runs into something", 20)
-    shell.run(shell.Game(tag="dotori", name="도토리 달리기", out=OUT, debug=DEBUG, release=RELEASE, how=["화면을 누르면 뛰어요", "부딪히면 하트가 줄어요", "도토리 하나에 10점"], rules=RULES, begin=begin, finish=finish,
-                         close="닫기", again="다시 달리기", playing=lambda xml: shell.named("남은 하트", xml, starts=True), released=released))
-print("all good", flush=True)
+if PART != "release": game()
+if PART != "game": release()
+say("everything passed")
