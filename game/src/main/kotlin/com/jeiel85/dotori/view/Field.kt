@@ -46,7 +46,10 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
     private var note = 0f; private var shown = run.size.toDouble(); private var howl = 0f; private var flake = 0f
     private class Fell(val name: String, var x: Float, var y: Float, var vx: Float, var vy: Float) { var turn = 0f }
     private val fell = ArrayList<Fell>()
-    private class Found(val name: String, val title: String) { var age = 0f }
+    /** What is told on a card at the bottom: something broken for the first time, or who has come aboard. */
+    private class Found(val name: String, val title: String, val word: String) { var age = 0f }
+    /** The number of things broken one after another, as it is shown: it jumps with each, and stays a moment after the last. */
+    private var rowed = 0f; private var rows = 0; private var gone = 0f; private var warm = 0f
     private val found = ArrayDeque<Found>()
     /** Whether the player has played before: then nothing is explained. */
     var taught = true
@@ -62,11 +65,11 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
         time += dt; if (stop > 0f) stop -= dt else { owed = min(owed + dt * if (slow > 0f) { slow -= dt; .4f } else 1f, .08f) }
         while (owed >= Rules.STEP) { owed -= Rules.STEP; run.step(); hear() }
         val still = if (stop > 0f) 0f else if (slow > 0f) dt * .4f else dt; bits.step(still)
-        shake = max(0f, shake - dt * (1.3f + shake * 3f)); flash = max(0f, flash - dt * 2.6f); punch = max(0f, punch - dt * 4f); ouch = max(0f, ouch - dt); joy = max(0f, joy - dt); leap = min(1f, leap + dt / 1.5f); note = max(0f, note - dt)
+        shake = max(0f, shake - dt * (1.3f + shake * 3f)); flash = max(0f, flash - dt * 2.6f); punch = max(0f, punch - dt * 4f); ouch = max(0f, ouch - dt); joy = max(0f, joy - dt); leap = min(1f, leap + dt / 1.5f); note = max(0f, note - dt); rowed = max(0f, rowed - dt * 4f); warm += ((if (run.blaze > 0f) min(1f, run.blaze / Rules.BLAZE) else run.heat) - warm) * min(1f, dt * 12f); if (run.row >= 5) { rows = run.row; gone = 1f } else gone = max(0f, gone - dt * 2f)
         stretch += (0f - stretch) * min(1f, dt * 9f); turn -= run.vx * still / run.r; lean += ((run.vx * .012f + atan(run.hills.slope(run.x)) * .35f) - lean) * min(1f, dt * 5f)
         shown += (run.size - shown) * min(1f, dt * 8f); if (run.lost) since += dt
         for (f in fell) { f.vy -= 24f * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.turn += dt * 300f }; fell.removeAll { it.y < run.y - 30f }
-        found.firstOrNull()?.let { it.age += dt; if (it.age > 1.5f) found.removeFirst() }
+        if (!hinting) found.firstOrNull()?.let { it.age += dt; if (it.age > 1.5f) found.removeFirst() }
         if (run.blaze > 0f && still > 0f) repeat(2) { bits.flame(run.x - run.r * .4f, run.y + run.r, run.vx, run.vy, run.r) }
         if (run.ground && !run.lost && dice.nextFloat() < dt * run.vx) bits.dust(run.x - run.r * .5f, run.y + .1f, 1, 2f, TONES[run.land % LANDS].rim, .5f)
         val near = ((16f - run.lead) / 12f).coerceIn(0f, 1f); flake += dt * (6f + near * 70f); while (flake > 1f) { flake -= 1f; val v = cam.viewportWidth; if (near > 0f || dice.nextInt(4) == 0) bits.snow(cam.position.x - v / 2 - .3f, cam.position.y + (dice.nextFloat() - .6f) * v * 1.2f, 1f + near) }
@@ -98,12 +101,12 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
                 sound("crunch${dice.nextInt(4)}", min(1f, .35f + s * .4f), 1.35f - min(.7f, s * .4f)); if (e.n > 1) sound("note", min(.55f, .22f + e.n * .004f), note(e.n)); feel.knock((6 + s * 16).toInt(), min(1f, .2f + s * .35f))
                 if (s > .3f) { stuck += Stuck(name, dice.nextFloat() * 360f, s); if (stuck.size > 16) stuck.removeAt(0) }
                 if (s >= .9f) { shake = max(shake, .16f + s * .16f); punch = max(punch, .5f); if (s >= 1.2f) stop = max(stop, .045f) }
-                if (e.n >= 10 && e.n % 10 == 0) { word("${e.n}개 연속", run.x, run.y + run.r * 2 + 3.2f, .6f + min(.6f, e.n * .008f), if (e.n >= 50) Ink.RUST else Ink.PAPER); joy = .6f }
-                if (diary.broke(e.land * THINGS + e.kind)) found += Found(name, Words.things[e.land * THINGS + e.kind])
+                rowed = 1f; if (e.n >= 10 && e.n % 10 == 0) joy = .6f
+                if (diary.broke(e.land * THINGS + e.kind)) found += Found(name, Words.things[e.land * THINGS + e.kind], "처음 부쉈어요")
             }
             is Event.Bump -> { sound("bump"); feel.knock(120, 1f); shake = max(shake, .8f); stop = max(stop, .07f); ouch = .7f; bits.chips(e.x, e.y, 16, 11f, Ink.BARK, 1.6f); flash = .25f; if (e.fell >= 0) { fell += Fell("rider${e.fell}", run.x, run.y + run.r * 2 + 1.6f, -4f, 11f); sound("fell", .8f) } }
             is Event.Leaf -> { sound("leaf", .5f, 1f + (e.n % 5) * .09f); bits.chips(e.x, e.y, 4, 5f, Ink.MUSTARD, .8f, run.vx * .4f) }
-            is Event.Aboard -> { sound("aboard"); feel.knock(30, .6f); joy = 1f; stop = max(stop, .05f); word(Words.name(Rider.entries[e.rider]), run.x, run.y + run.r * 2 + 4.6f, .8f, Ink.PAPER, 1.6f); word(Words.effect(Rider.entries[e.rider]), run.x, run.y + run.r * 2 + 4.0f, .46f, Ink.PAPER, 1.6f); diary.met(e.rider); if (e.left >= 0) fell += Fell("rider${e.left}", run.x, run.y + run.r * 2 + 2f, -3f, 8f) }
+            is Event.Aboard -> { sound("aboard"); feel.knock(30, .6f); joy = 1f; stop = max(stop, .05f); found.addFirst(Found("rider${e.rider}", Words.name(Rider.entries[e.rider]), Words.effect(Rider.entries[e.rider]))); diary.met(e.rider); if (e.left >= 0) fell += Fell("rider${e.left}", run.x, run.y + run.r * 2 + 2f, -3f, 8f) }
             is Event.Land -> {
                 stretch = -min(.32f, e.force * .018f)
                 if (e.clean) { sound("clean", .8f, .85f + min(8, e.streak) * .07f); feel.knock(22, .6f); bits.chips(e.x, e.y + .2f, 8, 8f, t.rim, 1.1f, run.vx * .5f); punch = max(punch, .35f); word(if (e.streak > 1) "딱! ${e.streak}" else "딱!", run.x, run.y + run.r * 2 + 2.6f, .62f + min(.5f, e.streak * .05f), Ink.MUSTARD, .7f) }
@@ -222,18 +225,23 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
         val y = top - .75f; val name = Words.lands[run.land % LANDS]; val hop = 1f + max(0f, 1 - leap * 1.4f) * .45f
         kit.write(Words.size(shown.toLong()), 5f, y - .55f, 1.15f * hop, px, Ink.PAPER, shade = Ink.NIGHT)
         kit.draw(kit.picture("leaf"), .75f, y - .2f, .62f, .62f); kit.write("${run.leaves}", 1.2f, y - .2f, .5f, px, Ink.PAPER, Align.left, shade = Ink.NIGHT)
-        // How far winter is behind: its face draws nearer to the acorn along a line.
-        val ly = y - 1.55f; val x0 = 3.1f; val x1 = 6.9f; val k = (1 - run.lead / Rules.LAG).coerceIn(0f, 1f); kit.box(x0, ly - .035f, x1 - x0, .07f, Ink.PAPER, .55f); val near = run.lead < 15f; kit.box(x0, ly - .06f, (x1 - x0) * k, .12f, if (near) Ink.RUST else Ink.ICE); kit.draw(kit.picture("acorn"), x1 + .2f, ly, .55f, .55f, turn * 10f); val wp = kit.picture("wind"); val ws = .95f * (1 + if (near) .14f * sin(time * 12f) else 0f); kit.draw(wp, x0 + (x1 - x0) * k, ly + .05f, ws, ws * wp.regionHeight / wp.regionWidth)
-        // How warm it is: full, it catches fire.
-        val hy = ly - .62f; val hot = run.blaze > 0f; val part = if (hot) min(1f, run.blaze / Rules.BLAZE) else run.heat; kit.plate(3.35f, hy - .16f, 3.3f, .32f, .15f, Ink.NIGHT, .6f); if (part > .05f) kit.plate(3.42f, hy - .10f, 3.16f * part, .20f, .09f, if (hot) (if (sin(time * 20f) > 0f) Ink.PAPER else Ink.MUSTARD) else Ink.RUST)
+        // How much is missing until it has outgrown this land.
+        val gy = y - 1.5f; val part = if (run.land > 0 && leap < 1f) 1 - leap else ((run.r - Rules.SMALL) / (Rules.BIG - Rules.SMALL)).coerceIn(0f, 1f); kit.plate(3.1f, gy - .15f, 3.8f, .30f, .14f, Ink.NIGHT, .55f); if (part > .05f) kit.plate(3.16f, gy - .10f, 3.68f * part, .20f, .09f, Ink.MUSTARD)
+        kit.draw(kit.picture("acorn"), 3.16f + 3.68f * part, gy, .62f, .62f, turn * 10f); kit.write("${Words.lands[(run.land + 1) % LANDS]}까지", 5f, gy - .58f, .42f, px, Ink.PAPER, big = false, shade = Ink.NIGHT)
+        // Winter looks in from the side before it is there: the nearer, the larger.
+        val near = ((27f - run.lead) / 20f).coerceIn(0f, 1f); if (near > 0f && gx(run.winter) < .4f) { val wp = kit.picture("wind"); val ws = 1.6f + near * 2.6f; kit.draw(wp, -ws * .5f + near * ws * .62f + sin(time * 14f) * .05f * near, 5f * tallness + 1.2f, ws, ws * wp.regionHeight / wp.regionWidth, sin(time * 3f) * 4f) }
+        // How warm it is, and how many broke one after another: under the ground, where the thumb is.
+        val hot = run.blaze > 0f; val hy = 5.75f; if (warm > .02f) { kit.plate(2.3f, hy - .24f, 5.4f, .48f, .23f, Ink.NIGHT, .62f); if (warm > .08f) kit.plate(2.38f, hy - .16f, 5.24f * warm, .32f, .15f, if (hot) (if (sin(time * 20f) > 0f) Ink.PAPER else Ink.MUSTARD) else Ink.RUST) }
+        if (gone > 0f) { val n = "$rows"; val big = (.95f + min(.6f, rows * .008f)) * (1 + rowed * .28f); kit.write(n, 5f, hy + .95f, big, px, if (rows >= 50) Ink.MUSTARD else Ink.PAPER, alpha = min(1f, gone * 2f), shade = Ink.NIGHT); kit.write("연속", 5f + n.length * big * .30f + .55f, hy + .78f, .36f, px, Ink.PAPER, big = false, alpha = min(1f, gone * 2f), shade = Ink.NIGHT) }
         if (leap < 1f && run.land > 0) { val a = min(1f, (1 - leap) * 4f); kit.write(name, 5f, 10f * tallness * .60f, 1.5f, px, Ink.PAPER, alpha = a, shade = Ink.NIGHT) }
-        found.firstOrNull()?.let { val a = min(1f, min(it.age * 6f, (1.5f - it.age) * 5f)); val fy = 2.1f - (1 - a) * 1.4f; kit.draw(kit.picture("bar"), 5f, fy, 5.6f, 1.5f, 0f, Ink.CREAM, a); val p = kit.picture(it.name); val s = min(1.1f / p.regionWidth, 1.1f / p.regionHeight); kit.draw(p, 3.1f, fy, p.regionWidth * s, p.regionHeight * s, 0f, Color.WHITE, a); kit.write(it.title, 5.5f, fy + .2f, .5f, px, Ink.DARK, alpha = a, within = 3.4f); kit.write("처음 부쉈어요", 5.5f, fy - .35f, .32f, px, Ink.RUST, big = false, alpha = a) }
-        if (!taught && run.land == 0 && !run.lost) hint()
+        if (!hinting) found.firstOrNull()?.let { val a = min(1f, min(it.age * 6f, (1.5f - it.age) * 5f)); val fy = 2.1f - (1 - a) * 1.4f; kit.draw(kit.picture("bar"), 5f, fy, 5.6f, 1.5f, 0f, Ink.CREAM, a); val p = kit.picture(it.name); val s = min(1.1f / p.regionWidth, 1.1f / p.regionHeight); kit.draw(p, 3.1f, fy, p.regionWidth * s, p.regionHeight * s, 0f, Color.WHITE, a); kit.write(it.title, 5.5f, fy + .2f, .5f, px, Ink.DARK, alpha = a, within = 3.4f); kit.write(it.word, 5.5f, fy - .35f, .32f, px, Ink.RUST, big = false, alpha = a, within = 3.6f) }
+        if (hinting) hint()
     }
+    private val hinting get() = !taught && run.land == 0 && !run.lost && (run.time < 10f || run.time in 13f..18f)
     private fun hint() {
-        val s = when { run.time < 5f -> "내리막에서 누르고 있으면 빨라져요"; run.time < 10f -> "오르막에서 떼면 튀어 올라요"; run.time in 13f..18f -> "깃발이 꽂힌 것은 아직 커서 부딪혀요"; else -> return }
-        kit.plate(1f, 4.6f, 8f, 1.05f, .3f, Ink.NIGHT, .82f); kit.write(s, 5f, 5.12f, .48f, px, Ink.PAPER, big = false, within = 7.4f)
-        if (run.time < 10f) { val on = run.time < 5f; kit.draw(kit.disc, 5f, 3.2f, if (on) 1.5f else 1.9f, if (on) 1.5f else 1.9f, 0f, Ink.PAPER, if (on) .9f else .35f); kit.draw(kit.disc, 5f, 3.2f, 1f, 1f, 0f, Ink.RUST, if (on) 1f else .4f) }
+        val s = when { run.time < 5f -> "내리막에서 누르고 있으면 빨라져요"; run.time < 10f -> "오르막에서 떼면 튀어 올라요"; else -> "깃발이 꽂힌 것은 아직 커서 부딪혀요" }
+        kit.plate(1f, 3.75f, 8f, 1.05f, .3f, Ink.NIGHT, .82f); kit.write(s, 5f, 4.27f, .48f, px, Ink.PAPER, big = false, within = 7.4f)
+        if (run.time < 10f) { val on = run.time < 5f; kit.draw(kit.disc, 5f, 2.3f, if (on) 1.5f else 1.9f, if (on) 1.5f else 1.9f, 0f, Ink.PAPER, if (on) .9f else .35f); kit.draw(kit.disc, 5f, 2.3f, 1f, 1f, 0f, Ink.RUST, if (on) 1f else .4f) }
     }
     private companion object { val CORNERS = arrayOf(-1f to -1f, -1f to 1f, 1f to 1f, 1f to -1f) }
 }
