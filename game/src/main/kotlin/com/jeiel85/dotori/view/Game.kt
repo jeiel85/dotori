@@ -50,6 +50,8 @@ class Game(private val host: Host) : ApplicationAdapter() {
     private var doubled = false
     private var shownCoins = 0f
     private var said = ""
+    private var asked = 0
+    private var still = 0f
     private var placed = ""
     private var told = ""
     /** Pictures still to be got ready while the studio's mark is up, so that nothing stutters later. */
@@ -63,13 +65,14 @@ class Game(private val host: Host) : ApplicationAdapter() {
             private val v = Vector3(); private var onField = false
             private fun at(x: Int, y: Int): Vector3 { v.set(x.toFloat(), y.toFloat(), 0f); return ui.cam.unproject(v) }
             override fun touchDown(x: Int, y: Int, pointer: Int, button: Int): Boolean {
+                if (still > 0f) return true
                 if (pointer != 0) return true
                 if (place == Place.LOGO) { if (waiting.isEmpty()) go(Place.TITLE); return true }
                 onField = !at(x, y).let { ui.down(it.x, it.y) } && place == Place.PLAY && over == Over.NONE
                 if (onField) field?.press(); return true
             }
             override fun touchUp(x: Int, y: Int, pointer: Int, button: Int): Boolean { if (pointer == 0) { if (onField) field?.release() else at(x, y).let { ui.up(it.x, it.y) }; onField = false }; return true }
-            override fun keyDown(key: Int): Boolean { if (key == Input.Keys.BACK || key == Input.Keys.ESCAPE) { back(); return true }; return false }
+            override fun keyDown(key: Int): Boolean { if (key == Input.Keys.BACK || key == Input.Keys.ESCAPE) { if (still <= 0f) back(); return true }; return false }
         }
     }
     private fun fit() { val w = if (wide > 0) wide else Gdx.graphics.width; val h = if (tall > 0) tall else Gdx.graphics.height; if (w == 0 || h == 0) return; ui.resize(w, h, if (wide > 0) h / 20 else Gdx.graphics.safeInsetTop, if (wide > 0) h / 40 else Gdx.graphics.safeInsetBottom); field?.resize(w, h, (ui.h - ui.high) * 10f / ui.w) }
@@ -99,11 +102,11 @@ class Game(private val host: Host) : ApplicationAdapter() {
             override fun met(rider: Int) = save.met(rider)
         }); field = f; f.taught = save.runs > 0; fit(); revived = false; doubled = false; beat = false; go(Place.PLAY); ears.sound("grown", .5f, 1.2f)
     }
-    private fun home() { host.trade.between { if (field?.run?.lost == true) field = null; go(Place.TITLE) } }
+    private fun home() { between { if (field?.run?.lost == true) field = null; go(Place.TITLE) } }
 
     override fun render() {
         val dt = if (tick > 0f) tick else Gdx.graphics.deltaTime.coerceAtMost(1f / 20)
-        since += dt; opened += dt
+        since += dt; opened += dt; if (still > 0f) still -= dt
         val f = field
         ears.play(when { place == Place.LOGO -> ""; place == Place.PLAY && over != Over.RESULT -> "roll"; else -> "autumn" }, dt, over != Over.NONE && place == Place.PLAY)
         if (place == Place.PLAY && f != null) {
@@ -124,7 +127,10 @@ class Game(private val host: Host) : ApplicationAdapter() {
     }
     private fun finish() { val r = field!!.run; save.earn(r.leaves); beat = save.note(r.top, r.land); shownCoins = 0f; host.trade.finished(); keep(); show(Over.RESULT); ears.sound("over") }
     /** What an ad gives; whoever bought the ads off gets it at once. */
-    private fun reward(give: () -> Unit) { if (host.trade.free) give() else host.trade.watch { if (it) give() } }
+    /** An ad was asked for: until the answer comes nothing can be pressed (for some seconds at most), and it counts once, on the screen that asked. */
+    private fun answer(then: (Boolean) -> Unit): (Boolean) -> Unit { val mine = ++asked; val from = place to over; still = 6f; return { if (mine == asked) { asked++; still = 0f; if (from == place to over) then(it) } } }
+    private fun between(then: () -> Unit) { val done = answer { then() }; host.trade.between { done(true) } }
+    private fun reward(give: () -> Unit) { if (host.trade.free) give() else host.trade.watch(answer { if (it) give() }) }
     private fun gift(free: String, ad: String) = if (host.trade.free) free else if (host.trade.ready) ad else "지금은 광고가 없어요"
     private val gifts get() = host.trade.free || host.trade.ready
 
@@ -186,9 +192,9 @@ class Game(private val host: Host) : ApplicationAdapter() {
         if (news.isNotEmpty()) { ui.words("처음 부순 것 ${news.size}", c, m + .85f, .34f, Ink.RUST); for ((n, k) in news.take(6).withIndex()) ui.fit("t${k / THINGS}${k % THINGS}", c + (n - (min(6, news.size) - 1) / 2f) * 1.2f, m + .1f, 1f, 1f) }
         val all = r.leaves * (if (doubled) 2 else 1); shownCoins += (all - shownCoins) * min(1f, dt * 6f); ui.fit("leaf", c - 1f, m - 1.05f, .8f, .8f); ui.title("+${(shownCoins + .5f).toInt()}", c - .35f, m - 1.05f, .7f, Ink.RUST, Align.left)
         if (!doubled && r.leaves > 0) ui.button("두 배로 받기", "두 배로 받기", c, m - 2.2f, 5.6f, 1.15f, Ink.TEAL, small = gift("광고 없이", "광고 보기"), on = gifts) { reward { doubled = true; save.earn(r.leaves); keep(); ears.sound("aboard") } }
-        ui.button("다시 달리기", "다시 달리기", c, m - 3.7f, 6.6f, 1.45f) { host.trade.between { start() } }
+        ui.button("다시 달리기", "다시 달리기", c, m - 3.7f, 6.6f, 1.45f) { between { start() } }
         ui.button("친구 태우고 출발", "친구 태우고 출발", c, m - 5.05f, 6.6f, 1.1f, Ink.TEAL, small = gift("한 마리를 태우고 시작해요", "광고 보고 한 마리를 태워요"), on = gifts) { reward { start(Random.nextInt(Rider.entries.size)) } }
-        ui.link("겨울 채비", "겨울 채비", c - 1.7f, m - 6.2f, .42f, Ink.DARK) { host.trade.between { field = null; go(Place.TITLE); show(Over.SHED) } }
+        ui.link("겨울 채비", "겨울 채비", c - 1.7f, m - 6.2f, .42f, Ink.DARK) { between { field = null; go(Place.TITLE); show(Over.SHED) } }
         ui.link("처음으로", "처음으로", c + 1.7f, m - 6.2f, .42f, Ink.DARK) { home() }
     }
 
