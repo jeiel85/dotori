@@ -208,7 +208,7 @@ class Game(private val host: Host) : ApplicationAdapter() {
     private val shade = Color(.12f, .17f, .20f, 1f)
     /** What has been broken, a land on each page, and at the end who has come aboard. */
     private fun book() {
-        val top = page(if (page < LANDS) Words.lands[page] else "함께 탄 친구"); val c = ui.w / 2; val w = min(4.4f, (ui.w - .6f) / 2); ui.words("${save.found} / ${LANDS * THINGS}", ui.w - 1.1f, top, .42f, Ink.MUSTARD)
+        val top = page(if (page < LANDS) Words.lands[page] else "함께 탄 친구"); val c = ui.w / 2; val w = min(4.4f, (ui.w - .6f) / 2); ui.words(if (page < LANDS) "${save.found} / ${LANDS * THINGS}" else "${save.riders.count { it > 0 }} / ${Rider.entries.size}", ui.w - 1.1f, top, .42f, Ink.MUSTARD)
         if (page < LANDS) { val h = min(4f, (top - ui.low - 3.2f) / 3); for (k in 0 until THINGS) {
             val i = page * THINGS + k; val n = save.things[i]; val x = c + (k % 2 - .5f) * w; val y = top - 1.2f - h * (k / 2 + .5f); ui.panel(x, y, w - .2f, h - .2f, if (n > 0) Ink.CREAM else Ink.PINE); ui.fit("t$page$k", x, y + h * .1f, w * .6f, h * .55f, if (n > 0) Color.WHITE else shade, if (n > 0) 1f else .8f)
             ui.title(if (n > 0) Words.things[i] else "?", x, y - h * .27f, .42f, if (n > 0) Ink.DARK else Ink.MOSS, within = w - .6f); if (n > 0) ui.words("%,d개".format(n), x, y - h * .39f, .3f, Ink.TEAL) } }
