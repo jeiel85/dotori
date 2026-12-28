@@ -92,9 +92,11 @@ class Field(private val kit: Kit, private val feel: Feel, val run: Run, private 
     private fun gy(y: Float) = 5f * tallness + (y - cam.position.y) / cam.viewportWidth * 10f
     private fun word(s: String, x: Float, y: Float, high: Float, color: Color, life: Float = .9f) = bits.word(s, gx(x).coerceIn(1.8f, 8.2f), gy(y), high, color, life)
 
+    /** Whoever else wants to know what happens (the goals). */
+    var seen: (Event) -> Unit = {}
     private fun hear() {
         if (run.events.isEmpty()) return
-        val all = ArrayList(run.events); run.events.clear(); val t = TONES[run.land % LANDS]
+        val all = ArrayList(run.events); run.events.clear(); val t = TONES[run.land % LANDS]; all.forEach(seen)
         for (e in all) when (e) {
             is Event.Crush -> {
                 val name = "t${e.land}${e.kind}"; val s = e.size; bits.pieces(kit.picture(name), e.x, e.y, s * 1.5f, run.vx, run.vy, if (s > .6f) 3 else 2, if (s > .6f) 3 else 2); bits.dust(e.x, e.y + .2f, 2, 4f, t.rim, s)

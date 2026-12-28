@@ -13,5 +13,5 @@ dependencies {
 tasks.register<JavaExec>("balance") {
   classpath = sourceSets["main"].runtimeClasspath
   mainClass.set("com.jeiel85.dotori.core.BotsKt")
-  args = listOf((project.findProperty("runs") ?: "30").toString())
+  args = (project.findProperty("runs") ?: "30").toString().split(" ")
 }

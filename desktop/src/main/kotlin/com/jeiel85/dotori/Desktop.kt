@@ -51,7 +51,7 @@ private fun film(out: String, seed: Int, from: Float, until: Float, every: Float
 }
 
 private fun pages(out: String, config: Lwjgl3ApplicationConfiguration) {
-    val things = List(42) { if (it < 21 && it % 5 != 3) 90 - it * 4 else 0 }.joinToString(","); val host = Bare("0.3.0").also { it.write("save", "2;7420;3;8;214;1,2,0,1,0;$things;2,1,0,1,0,3,0,1,1") }
+    val things = List(42) { if (it < 21 && it % 5 != 3) 90 - it * 4 else 0 }.joinToString(","); val host = Bare("0.3.0").also { it.write("save", "2;7420;3;8;214;1,2,0,1,0;$things;2,1,0,1,0,3,0,1,1"); it.write("goals", "1;1,1,1,1,1,0,1,0,0" + ",0".repeat(21) + ";5,7,8;0,2,0") }
     val game = Game(host).also { it.tick = 1f / 60; it.wide = WIDE; it.tall = TALL; it.seed = 11 }
     Lwjgl3Application(object : ApplicationListener by game {
         override fun render() {
@@ -59,7 +59,7 @@ private fun pages(out: String, config: Lwjgl3ApplicationConfiguration) {
             fun wait(s: Float, play: Boolean = false) { var t = 0f; while (t < s) { if (play) hand.step(1f / 60); buffer.begin(); game.render(); buffer.end(); t += 1f / 60 } }
             fun shot(name: String, after: Float = 1f) { wait(after); shoot(buffer, "$out/%02d-$name.png".format(n++)) }
             shot("logo", .7f); wait(1.9f); shot("title")
-            for (o in listOf(Over.SHED, Over.BOOK, Over.SETTINGS, Over.HOW, Over.CREDITS)) { game.show(o); shot(o.name.lowercase(), .3f) }
+            for (o in listOf(Over.SHED, Over.GOALS, Over.BOOK, Over.SETTINGS, Over.HOW, Over.CREDITS)) { game.show(o); shot(o.name.lowercase(), .3f) }
             game.show(Over.BOOK); wait(.2f); repeat(7) { game.ui.tap("뒤 쪽"); wait(.1f) }; shot("riders", .2f)
             game.show(Over.NONE); wait(.1f); game.ui.tap("게임 시작"); wait(9f, true); game.show(Over.PAUSE); shot("pause", .3f); game.show(Over.NONE); wait(14f, true)
             val run = game.field!!.run; var t = 0f; while (!run.lost && t < 120f) { wait(.5f); t += .5f }; shot("lost", 1.6f); game.ui.tap("끝내기"); shot("result", 1.4f); println("$n pages"); buffer.dispose(); Gdx.app.exit()
