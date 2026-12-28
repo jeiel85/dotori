@@ -1,16 +1,8 @@
 package com.jeiel85.dotori
 
-import com.jeiel85.dotori.core.Breaks
-import com.jeiel85.dotori.core.Gear
-import com.jeiel85.dotori.core.LANDS
-import com.jeiel85.dotori.core.Rider
-import com.jeiel85.dotori.core.Run
-import com.jeiel85.dotori.core.Save
-import com.jeiel85.dotori.core.THINGS
+import com.jeiel85.dotori.core.*
 import com.jeiel85.dotori.view.Words
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
 class SaveTest {
@@ -37,5 +29,25 @@ class SaveTest {
     }
     @Test fun `no ad before the second run is over nor soon after another`() {
         val b = Breaks(); assertFalse(b.due(1000)); b.finished(); assertFalse(b.due(1000)); b.finished(); assertTrue(b.due(1000)); b.shown(1000); assertFalse(b.due(1179)); assertTrue(b.due(1180))
+    }
+
+    @Test fun `a run goes on just as it stood`() {
+        var grown = 0; var lost = 0; var ablaze = 0; var aboard = 0
+        for (seed in 1..10) {
+            val r = Run(seed, IntArray(Gear.entries.size) { minOf(seed % 3, Gear.entries[it].most) }, if (seed % 2 == 0) seed % Rider.entries.size else -1); val thumb = Thumb(if (seed % 3 == 0) Bot.CASUAL else Bot.SKILLED, kotlin.random.Random(seed)); var n = 0
+            fun same(): Run {
+                val q = Run.read(r.line)!!; assertEquals(r.line, q.line); assertEquals(r.size, q.size); assertEquals(r.might, q.might, 0f); assertEquals(r.lead, q.lead, 0f); assertEquals(r.hills.slope(r.x), q.hills.slope(q.x), 0f); assertEquals(r.canRevive, q.canRevive)
+                // The next second goes the same way, as long as no dice are thrown; and the dice are the same every time.
+                val a = Run.read(r.line)!!; val b = Run.read(r.line)!!; repeat(300) { a.step(); b.step() }; assertEquals(a.line, b.line); return Run.read(r.line)!!
+            }
+            while (!r.lost && r.time < 120f) { if (n++ % 400 == 0) same(); thumb.step(r, Rules.STEP); r.step(); r.events.clear() }
+            grown += r.land; if (r.blaze > 0f) ablaze++; if (r.riders.isNotEmpty()) aboard++; while (!r.lost) r.step(); lost++; r.events.clear(); val q = same(); q.revive(); assertFalse(q.lost); while (!q.lost) q.step(); assertFalse("only once", Run.read(q.line)!!.canRevive)
+        }
+        assertTrue("grown $grown", grown > 3); assertEquals(10, lost); assertTrue("aboard $aboard", aboard > 0)
+    }
+    @Test fun `a line of a run that makes no sense is not believed`() {
+        val good = Run(7).also { repeat(200) { _ -> it.step() } }.line; assertNotNull(Run.read(good)); val p = good.split(";")
+        fun with(i: Int, v: String) = p.toMutableList().also { it[i] = v }.joinToString(";")
+        for (bad in listOf("", "x", "$good;1", with(0, "2"), with(2, "-1"), with(3, "2"), with(9, "2"), with(11, "-5"), with(12, "NaN"), with(12, "99999"), with(12, "-99999"), with(16, "0"), with(16, "9"), with(20, "99999"), with(26, "0,0"), with(26, p[26].replaceFirst("0", "99")), with(27, "99"), with(27, "0,1,2,3,4"), with(28, "999"), with(29, ""), with(29, "1,2/3,4"), with(29, p[29] + "/0,0"), with(30, "1,2,3"), with(30, "1,2,99,0"), with(31, "1,2,99"))) assertNull(bad.take(200), Run.read(bad))
     }
 }

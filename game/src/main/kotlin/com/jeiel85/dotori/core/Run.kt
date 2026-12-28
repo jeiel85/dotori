@@ -29,7 +29,7 @@ sealed class Event {
 
 /** A run: rolling on until winter has come. */
 class Run(val seed: Int, private val gear: IntArray = IntArray(Gear.entries.size), first: Int = -1) {
-    private val rng = Random(seed)
+    private var rng = Random(seed)
     var hills = Hills(); private set
     val things = ArrayList<Thing>(); val prizes = ArrayList<Prize>()
     /** Where it touches (or would touch) the ground, and how it moves. */
@@ -170,6 +170,31 @@ class Run(val seed: Int, private val gear: IntArray = IntArray(Gear.entries.size
         things.removeAll { it.x > x + 9f }; prizes.removeAll { it.x > x + 9f || it.rider >= 0 }; r = Rules.SMALL; winter = x - min(Rules.LAG, (x - winter) * f + 20f + this[Gear.COAT] * 2f); vx = 15f; vy = 17f; ground = false; air = 0f; y += .05f; numb = 1.2f; events += Event.Grown(land)
     }
     val canRevive get() = lost && !revived
+    /** The run as it stands, as one line: what is left of it when the system closes the game. The land around the acorn, everything on it, and how it moves; a thumb that is down is not in it. */
+    val line: String get() = (listOf(1, seed, land, if (ground) 1 else 0, streak, leaves, crushed, bestRow, bestStreak, if (lost) 1 else 0, if (revived) 1 else 0, top) + listOf(x, y, vx, vy, r, far, time, air, winter, heat, blaze, numb, nextRider, thaw) + listOf(gear.joinToString(","), riders.joinToString(","), seen.joinToString(","),
+        (0 until hills.size).joinToString("/") { "${hills.xs[it]},${hills.ys[it]}" }, things.filter { !it.gone }.joinToString("/") { "${it.x},${it.size},${it.kind},${it.land}" }, prizes.filter { !it.gone }.joinToString("/") { "${it.x},${it.y},${it.rider}" })).joinToString(";")
     /** Going on after the end: winter is thrown back, and the acorn takes off ablaze. */
     fun revive() { check(canRevive); revived = true; lost = false; winter = x - 36f; thaw = 1.5f; vx = 16f; vy = 9f; ground = false; air = 0f; y += .05f; heat = 1f; blaze = burns; numb = 1f; down = false; events += Event.Blaze }
+
+    companion object {
+        /** The run that wrote this line; null where the line makes no sense. */
+        fun read(line: String): Run? {
+            val p = line.split(";"); if (p.size != 32 || p[0] != "1") return null
+            fun numbers(l: List<String>): List<Int>? { return l.map { it.toIntOrNull() ?: return null } }
+            fun decimals(l: List<String>): List<Float>? { return l.map { it.toFloatOrNull()?.takeIf { v -> v.isFinite() } ?: return null } }
+            fun list(s: String) = numbers(if (s.isEmpty()) emptyList() else s.split(","))
+            fun rows(s: String, wide: Int): List<List<Float>>? { return (if (s.isEmpty()) emptyList() else s.split("/")).map { t -> decimals(t.split(","))?.takeIf { it.size == wide } ?: return null } }
+            val n = numbers(p.subList(1, 11)) ?: return null; val top = p[11].toLongOrNull() ?: return null; val f = decimals(p.subList(12, 26)) ?: return null; if (n.drop(1).any { it < 0 } || n[1] > 999 || n[2] > 1 || n[8] > 1 || n[9] > 1 || top < 0) return null
+            val gear = list(p[26]) ?: return null; val riders = list(p[27]) ?: return null; val seen = list(p[28]) ?: return null; if (gear.size != Gear.entries.size || Gear.entries.any { gear[it.ordinal] !in 0..it.most } || riders.size > Rules.SEATS || riders.any { it !in Rider.entries.indices } || seen.any { it !in 0 until LANDS * THINGS }) return null
+            val hills = rows(p[29], 2) ?: return null; val things = rows(p[30], 4) ?: return null; val prizes = rows(p[31], 3) ?: return null
+            // (The ground has to go on from left to right, and to be there under the acorn.)
+            if (hills.size !in 3..400 || hills.zipWithNext().any { (a, b) -> b[0] <= a[0] } || f[0] < hills.first()[0] || f[0] >= hills.last()[0] || f[4] !in Rules.LEAST * .9f..Rules.BIG * 1.5f || things.size > 900 || prizes.size > 900) return null
+            if (things.any { it[1] <= 0f || it[2].toInt() !in 0 until THINGS || it[3].toInt() !in 0 until LANDS } || prizes.any { it[2].toInt() !in -1..Rider.entries.lastIndex } || n[8] == 0 && f[8] >= f[0]) return null
+            // (Dice of its own from here on, the same every time this line is read.)
+            val r = Run(n[0], gear.toIntArray()); r.rng = Random(line.hashCode()); r.land = n[1]; r.ground = n[2] == 1; r.streak = n[3]; r.leaves = n[4]; r.crushed = n[5]; r.bestRow = n[6]; r.bestStreak = n[7]; r.lost = n[8] == 1; r.revived = n[9] == 1; r.top = top
+            r.x = f[0]; r.y = f[1]; r.vx = f[2]; r.vy = f[3]; r.r = f[4]; r.far = f[5]; r.time = f[6]; r.air = f[7]; r.winter = f[8]; r.heat = f[9]; r.blaze = f[10]; r.numb = f[11]; r.nextRider = f[12]; r.thaw = f[13]
+            r.riders.clear(); r.riders += riders; r.seen.clear(); r.seen += seen; r.hills = Hills().also { h -> for (q in hills) h.add(q[0], q[1]) }
+            r.things.clear(); for (t in things) r.things += Thing(t[0], t[1], t[2].toInt(), t[3].toInt()); r.prizes.clear(); for (q in prizes) r.prizes += Prize(q[0], q[1], q[2].toInt()); r.events.clear(); return r
+        }
+    }
 }
