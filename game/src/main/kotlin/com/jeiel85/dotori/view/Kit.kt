@@ -17,6 +17,7 @@ import com.badlogic.gdx.utils.TimeUtils
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /** The colours of the game: see art/STYLE.md. */
 object Ink {
@@ -28,6 +29,8 @@ class Tones(sky: String, foot: String, back: String, rim: String, band: String, 
 val TONES = listOf(
     Tones("E9C98A", "F5E1B4", "C98A45", "E2A62B", "C4472B", "6A3F2A", "4A2B1F"), Tones("BFD9C8", "F0E7C4", "8FA25A", "D8C64F", "8C9A3B", "5E4A2C", "40331F"), Tones("9FC9CF", "F3E3C3", "5E9A84", "B4C878", "3C7A5E", "24504A", "173833"),
     Tones("F0B98A", "F8E2BF", "C77F5E", "E8D7AE", "7A7F8C", "3F4656", "2A2F3C"), Tones("2F6E7C", "E9C98A", "24505E", "E07A3F", "2F7F86", "22384A", "162634"), Tones("C9DDE4", "F6EBD6", "8FA9BC", "FBF7EC", "9CB4C6", "4C5F7A", "33425A"), Tones("16233B", "2C4A6E", "24385A", "F2C14E", "3E6A8E", "1D3050", "111D33"))
+
+private val EDGE = floatArrayOf(1f, 0f, .7f, .7f, 0f, 1f, -.7f, .7f, -1f, 0f, -.7f, -.7f, 0f, -1f, .7f, -.7f)
 
 /** Pictures, letters and simple shapes Lengths are in the units of the camera in use. */
 class Kit : Disposable {
@@ -112,7 +115,8 @@ class Kit : Disposable {
         if (within > 0f && layout.width > within) { f.data.setScale(scale * within / layout.width); layout.setText(f, s, Color.WHITE, 0f, Align.left, false) }
         val left = when { align and Align.right != 0 -> x - layout.width; align and Align.left != 0 -> x; else -> x - layout.width / 2 }
         val up = y + f.capHeight / 2
-        if (shade != null) { layout.setText(f, s, Color(shade.r, shade.g, shade.b, shade.a * alpha), 0f, Align.left, false); f.draw(batch, layout, left + high * .035f, up - high * .075f) }
+        // (A dark edge all round, so that words are read on whatever lies behind them, and a little depth below. The nine copies lie over one another: together they cover as much as the words themselves, also while these fade.)
+        if (shade != null) { layout.setText(f, s, Color(shade.r, shade.g, shade.b, 1f - (1f - min(1f, shade.a * alpha)).toDouble().pow(1.0 / 9).toFloat()), 0f, Align.left, false); val e = high * .048f; for (k in EDGE.indices step 2) f.draw(batch, layout, left + EDGE[k] * e, up + EDGE[k + 1] * e); f.draw(batch, layout, left + high * .02f, up - high * .095f) }
         layout.setText(f, s, Color(color.r, color.g, color.b, color.a * alpha), 0f, Align.left, false); f.draw(batch, layout, left, up)
         val w = layout.width; f.data.setScale(1f); return w
     }
