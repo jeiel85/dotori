@@ -1,1 +1,2 @@
 Your run is now kept. If the game is closed while you take a call or use another app, "이어 하기" (Continue) on the title brings back your acorn, its riders and the hills around it just as they were.
+Tapping while a run ends no longer presses a button on the result screen.
