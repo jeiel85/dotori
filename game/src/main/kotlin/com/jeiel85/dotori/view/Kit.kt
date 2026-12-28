@@ -97,7 +97,9 @@ class Kit : Disposable {
         while (w.isNotEmpty() && TimeUtils.millis() < end) picture(w.removeFirst())
         return w.isEmpty()
     }
-    fun ready(name: String) = Gdx.files.internal("gfx/$name.png").exists()
+    /** Whether there is such a picture. (Remembered: to look for it means to open the app's package.) */
+    private val there = HashMap<String, Boolean>()
+    fun ready(name: String) = there.getOrPut(name) { Gdx.files.internal("gfx/$name.png").exists() }
 
     /** A font so many pixels high (made once for each size asked for, sizes rounded so that there are few). */
     private fun font(big: Boolean, pixels: Float): BitmapFont {
